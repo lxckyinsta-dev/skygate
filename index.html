@@ -69,6 +69,21 @@ h1{font:700 clamp(32px,6vw,46px)/1.05 Outfit,sans-serif;margin:0}
 @container (min-width:620px){#wid{min-height:320px;align-content:center}}
 .wset{grid-area:1/1;display:grid;grid-template-columns:1fr 1fr;gap:10px;align-content:center;animation:wsIn .55s cubic-bezier(.22,1.2,.36,1) both}
 .wset.out{animation:wsOut .35s ease-in both;pointer-events:none}
+.wset.a-slide{animation-name:aSlide}.wset.a-flip{animation-name:aFlip;perspective:600px}.wset.a-zoom{animation-name:aZoom}
+.wset.a-slide .wc{animation-name:aSlide}.wset.a-flip .wc{animation-name:aFlip}.wset.a-zoom .wc{animation-name:aZoom}
+@keyframes aSlide{from{opacity:0;translate:-40px 0;filter:blur(6px)}to{opacity:1;translate:0 0;filter:none}}
+@keyframes aFlip{from{opacity:0;transform:rotateX(70deg);transform-origin:50% 0}to{opacity:1;transform:none}}
+@keyframes aZoom{0%{opacity:0;scale:.7}70%{opacity:1;scale:1.04}100%{scale:1}}
+.eq{display:flex;align-items:flex-end;gap:4px;height:44px;flex:none}
+.eq i{width:6px;height:20%;border-radius:3px;background:linear-gradient(#ff4fd8,#a594ff);transition:height .3s}
+.eq.on i{animation:eqb 1s ease-in-out infinite}
+.eq.on i:nth-child(2){animation-delay:-.6s}.eq.on i:nth-child(3){animation-delay:-.3s}.eq.on i:nth-child(4){animation-delay:-.8s}.eq.on i:nth-child(5){animation-delay:-.45s}
+@keyframes eqb{0%,100%{height:25%}50%{height:100%}}
+.np-t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar{height:4px;border-radius:2px;background:rgba(255,255,255,.12);margin-top:8px;overflow:hidden}
+.bar b{display:block;height:100%;width:0;background:linear-gradient(90deg,#a594ff,#ff4fd8)}
+#tapNext{border:1px solid rgba(255,79,216,.5);background:#2a1240;color:#fff;border-radius:14px;min-height:48px;font:600 15px Inter,sans-serif;animation:glowp 1.4s ease-in-out infinite}
+#tapNext[hidden]{display:none}
 @keyframes wsIn{from{opacity:0;filter:blur(10px);translate:0 14px;scale:.96}to{opacity:1;filter:none;translate:0 0;scale:1}}
 @keyframes wsOut{to{opacity:0;filter:blur(10px);scale:.97}}
 .wc{position:relative;overflow:hidden;border-radius:20px;padding:12px 14px;min-height:132px;background:linear-gradient(160deg,rgba(255,255,255,.09),rgba(255,255,255,.03));
@@ -187,6 +202,7 @@ details form{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
         </div>
       </div>
     </div>
+    <button type="button" id="tapNext" hidden>▶ Tap to start the next song</button>
     <div class="ctrls">
       <button id="prev" aria-label="Previous">⏮</button>
       <button id="play" class="big" aria-label="Play or pause">▶</button>
@@ -302,12 +318,36 @@ function showNow(){
   if (li){ li.classList.add('on'); li.scrollIntoView({ block: 'nearest' }); }
   document.title = it.title + ' · Skygate';
 }
-function setPlayBtn(playing){ $('play').textContent = playing ? '❚❚' : '▶'; }
+function setPlayBtn(playing){ $('play').textContent = playing ? '❚❚' : '▶'; if (playing) $('tapNext').hidden = true; }
+// move on once per song, whichever signal notices the end first
+let endedKey = null;
+function autoNext(why){ const it = items[cur]; if (!it || endedKey === it.key) return; endedKey = it.key; step(1); }
+// backup in case a player never says the song finished
+setInterval(() => {
+  const it = items[cur]; if (!it || !it.dur) return;
+  const pos = nowMs() / 1000, quiet = (performance.now() - clock.at) / 1000;
+  if (pos < it.dur - 2.5) return;
+  if (clock.playing && quiet < 6) return;          // the player is still reporting; let its own end signal handle it
+  if (!clock.playing && quiet < 1.5) return;
+  if (it.src === 'sc' && scWidget){
+    // ask SoundCloud where it really is before skipping, so a missed pause can't skip a song
+    scWidget.getPosition((p) => scWidget.isPaused((paused) => {
+      if (items[cur] !== it) return;
+      if (p / 1000 >= it.dur - 3) autoNext('watch-sc-end');
+      else setClock(p, !paused);
+    }));
+  } else if (it.src === 'sp' && spLast.dur && spLast.pos >= spLast.dur - 2000){
+    autoNext('watch-sp-end');
+  }
+}, 1000);
+$('tapNext').addEventListener('click', () => { $('tapNext').hidden = true; playItem(cur); });
 
 function playItem(i){
   const it = items[i];
   if (!it) return;
-  cur = i;
+  cur = i; endedKey = null; $('tapNext').hidden = true;
+  // phones sometimes block starting the next song by itself; offer a button if it hasn't started
+  setTimeout(() => { if (items[cur] === it && !clock.playing && nowMs() < 1000) $('tapNext').hidden = false; }, 6000);
   showNow();
   loadLyrics(it);
   setClock(0, false);
@@ -375,7 +415,7 @@ window.onSpotifyIframeApiReady = (API) => {
         // Spotify reports the end as position == duration (it doesn't always say "paused")
         const atEnd = d.duration > 0 && d.position >= d.duration - 400;
         const stoppedNearEnd = d.isPaused && !d.isBuffering && spPlaying && spLast.dur && spLast.pos >= spLast.dur - 1500;
-        if ((atEnd || stoppedNearEnd) && spEndedKey !== it.key && performance.now() - spStartAt > 2500){ spEndedKey = it.key; spPlaying = false; step(1); return; }
+        if ((atEnd || stoppedNearEnd) && spEndedKey !== it.key && performance.now() - spStartAt > 2500){ spEndedKey = it.key; spPlaying = false; autoNext(atEnd ? 'sp-atEnd ' + d.position + '/' + d.duration : 'sp-stopped'); return; }
       }
       if (playing && !spPlaying && scWidget){ suppressScUntil = performance.now() + 1500; scWidget.pause(); }
       spPlaying = playing;
@@ -404,7 +444,7 @@ function loadSoundCloud(url){
     });
     scWidget.bind(SC.Widget.Events.PLAY_PROGRESS, (e) => { if (items[cur] && items[cur].src === 'sc') setClock(e.currentPosition, true); });
     scWidget.bind(SC.Widget.Events.PAUSE, () => { if (items[cur] && items[cur].src === 'sc'){ setClock(nowMs(), false); setPlayBtn(false); } });
-    scWidget.bind(SC.Widget.Events.FINISH, () => { if (items[cur] && items[cur].src === 'sc'){ suppressScUntil = performance.now() + 2000; step(1); } });
+    scWidget.bind(SC.Widget.Events.FINISH, () => { if (items[cur] && items[cur].src === 'sc'){ suppressScUntil = performance.now() + 2000; autoNext('sc-finish'); } });
   }, { once: true });
 }
 function pullScSounds(tries){
@@ -446,9 +486,10 @@ function clean(t){
   return t.normalize('NFKC')
     .replace(/[『』【】「」★☆✰♪♡⊹₊˚≽≼•⩊^𖧷|]/g, ' ')
     .replace(/\(.*?\)|\[.*?\]/g, ' ')
-    .replace(/\b(slowed|reverb|reverbed|sped up|sped|speed up|nightcore|tiktok|version|remix|lyrics?|edit|radio edit|muffled|chopped|lofi|mashup|official|audio|video|mp3|acoustic|feat\.?|ft\.?)\b.*$/i, ' ')
+    .replace(/\b(real tik\s?tok|tik\s?tok|slowed|reverb|reverbed|sped up|sped|speed up|nightcore|tiktok|version|remix|lyrics?|edit|radio edit|muffled|chopped|lofi|mashup|official|audio|video|mp3|acoustic|feat\.?|ft\.?)\b.*$/i, ' ')
     .replace(/\s+[-–—]\s*$/, '').replace(/\s+/g, ' ').trim();
 }
+window.skygateDebug = { items: () => items, findLyrics: (it) => findLyrics(it) };
 function isVariant(t){ return /sped|speed up|slowed|nightcore|chopped/i.test(t); }
 function isMashup(t){ return /\s(x|X)\s/.test(t.normalize('NFKC').replace(/(slowed|sped up|sped)\s*x\s*(reverb|slowed)/ig, '')); }
 function parseLrc(s){
@@ -459,39 +500,72 @@ function parseLrc(s){
   }
   return out.filter((l, i, a) => l.text || (a[i + 1] && a[i + 1].text)).sort((a, b) => a.t - b.t);
 }
+// the lyrics library sometimes says "busy" (429); wait and try again instead of giving up
+async function getJson(u){
+  for (let n = 0; n < 4; n++){
+    try {
+      const r = await fetch(u);
+      if (r.ok) return await r.json();
+      if (r.status !== 429 && r.status < 500) return null;
+    } catch (e) {}
+    await new Promise((ok) => setTimeout(ok, 1200 * (n + 1)));
+  }
+  return null;
+}
+// plain (unsynced) lyrics: spread the lines over the song so they still scroll along; tap-to-sync can fix them
+function spreadPlain(text, durSec){
+  const rows = text.split('\n').map((x) => x.trim());
+  const words = rows.filter(Boolean).length || 1;
+  const start = Math.min(12, durSec * 0.06) * 1000, end = durSec * 0.94 * 1000;
+  const out = []; let k = 0;
+  rows.forEach((t) => { if (t){ out.push({ t: start + (end - start) * (k / words), text: t }); k++; } });
+  return out;
+}
 async function findLyrics(it){
-  if (isMashup(it.title)) return { none: 'Mashup, so no lyrics' };
+  if (isMashup(it.title)) return { none: 'Mashup of two songs, so no lyrics' };
   const api = 'https://lrclib.net/api/search?';
   const pair = (t, a) => api + 'track_name=' + encodeURIComponent(t) + '&artist_name=' + encodeURIComponent(a);
+  const q = (x) => api + 'q=' + encodeURIComponent(x);
   const tryUrls = [];
   if (it.src === 'sp'){
     const track = clean(it.title.replace(/\s-\s.*$/, ''));
-    const artist = it.artist.split(',')[0].trim();
+    const artists = it.artist.split(',').map((x) => x.trim()).filter(Boolean);
     if (!track) return { none: 'No lyrics found' };
-    tryUrls.push(pair(track, artist), api + 'q=' + encodeURIComponent(artist + ' ' + track));
+    tryUrls.push(pair(track, artists[0]), q(artists[0] + ' ' + track));
+    if (artists[1]) tryUrls.push(pair(track, artists[1]));
+    tryUrls.push(q(track));
   } else {
-    // SoundCloud titles look like "Song - Artist (slowed)" or "Artist - Song", so try both ways round
-    const parts = it.title.normalize('NFKC').split(/\s[-–—|]\s|\s\|\s/).map(clean).filter(Boolean);
+    // SoundCloud titles look like "Song - Artist (slowed)", "Artist - Song" or just "Song slowed", so try each way
+    const raw = it.title.normalize('NFKC').replace(/[;:]/g, ' - ');
+    const parts = raw.split(/\s[-–—|]\s|\s\|\s|\s-(?=\S)|(?<=\S)-\s/).map(clean).filter(Boolean);
     if (!parts.length) return { none: 'No lyrics found' };
-    if (parts.length >= 2) tryUrls.push(pair(parts[1], parts[0]), pair(parts[0], parts[1]));
-    tryUrls.push(api + 'q=' + encodeURIComponent(parts.slice(0, 2).join(' ')));
+    if (parts.length >= 2) tryUrls.push(pair(parts[1], parts[0]), pair(parts[0], parts[1]), q(parts[0] + ' ' + parts[1]));
+    if (parts.length > 2) tryUrls.push(q(parts.join(' ')));
+    tryUrls.push(q(parts[0]));
+    if (it.artist && !/sped|slowed|reverb|music|beats|lyrics/i.test(it.artist)) tryUrls.push(pair(parts[0], it.artist));
+    // titles like: SOMETHING RAP | Artist "Real Title" ft. X
+    const quoted = raw.match(/[“"]([^”"]{2,60})[”"]/);
+    if (quoted) tryUrls.unshift(q(quoted[1] + ' ' + (raw.match(/\|\s*([A-Za-z][\w ]{1,30}?)\s*[“"]/) || [, ''])[1]));
+    tryUrls.push(q(parts[0].replace(/\b21 pilots\b/i, 'twenty one pilots')));
   }
+  const want = it.dur || 0, variant = isVariant(it.title);
+  const pick = (list) => list.sort((a, b) => variant ? 0 : Math.abs(a.duration - want) - Math.abs(b.duration - want))[0];
+  let plainHit = null;
   for (const u of tryUrls){
-    const r = await fetch(u); if (!r.ok) continue;
-    const list = (await r.json()).filter((x) => x.syncedLyrics && !x.instrumental);
-    if (!list.length) continue;
-    const want = it.dur || 0;
-    const variant = isVariant(it.title);
-    list.sort((a, b) => variant ? 0 : Math.abs(a.duration - want) - Math.abs(b.duration - want));
-    const hit = list[0];
+    const all = await getJson(u); if (!all) continue;
+    const ok = all.filter((x) => !x.instrumental);
+    const synced = ok.filter((x) => x.syncedLyrics);
+    if (!synced.length){ if (!plainHit){ const pl = ok.filter((x) => x.plainLyrics && (!want || Math.abs(x.duration - want) < 12)); if (pl.length) plainHit = pick(pl); } continue; }
+    const hit = pick(synced);
     let scale = 1;
     if (want && hit.duration){
-      const s = want / hit.duration;
+      const sc = want / hit.duration;
       // sped-up/slowed uploads, or the same song at a different length, get stretched to fit
-      if ((variant && s > 0.6 && s < 1.6) || (!variant && Math.abs(want - hit.duration) > 6 && s > 0.75 && s < 1.33)) scale = s;
+      if ((variant && sc > 0.6 && sc < 1.6) || (!variant && Math.abs(want - hit.duration) > 6 && sc > 0.75 && sc < 1.33)) scale = sc;
     }
     return { lines: parseLrc(hit.syncedLyrics), scale, credit: hit.trackName + ' · ' + hit.artistName };
   }
+  if (plainHit && want) return { lines: spreadPlain(plainHit.plainLyrics, want), scale: 1, plain: true, credit: plainHit.trackName + ' · ' + plainHit.artistName };
   return { none: 'No lyrics found for this one' };
 }
 async function loadLyrics(it){
@@ -509,11 +583,12 @@ async function loadLyrics(it){
   lyr.lines = res.lines; lyr.scale = res.scale; lyr.credit = res.credit;
   lyr.offset = offsets[key] || 0;
   const col = document.createElement('div'); col.className = 'col';
+  let lastHl = -9;
   lyr.els = res.lines.map((l, n) => {
     const d = document.createElement('div'); d.className = 'ln soon';
     const text = l.text || '♪';
-    const kw = pickKeyword(text);
-    if (kw){
+    const kw = n - lastHl >= 3 && planCards(text, n) ? strongWord(text) : null;
+    if (kw){ lastHl = n;
       const at = text.toLowerCase().indexOf(kw.raw.toLowerCase());
       d.append(text.slice(0, at));
       const k = document.createElement('span'); k.className = 'kw'; k.textContent = text.slice(at, at + kw.raw.length); d.append(k);
@@ -524,7 +599,7 @@ async function loadLyrics(it){
   });
   lyrBox.replaceChildren(col);
   const note = document.createElement('div'); note.className = 'note';
-  note.textContent = res.scale !== 1 ? 're-timed for this version' : ''; lyrBox.append(note);
+  note.textContent = res.plain ? 'timing estimated: tap a line to sync' : res.scale !== 1 ? 're-timed for this version' : ''; lyrBox.append(note);
   lyr.col = col; lyr.note = note;
   $('sync').hidden = false; showOffset();
 }
@@ -563,46 +638,40 @@ const SUBS = ['no opinion', 'for real', 'on god', 'locked in', 'no cap', 'told y
 const tokens = (text) => (text.match(/[A-Za-z0-9'’]+/g) || []).map((w) => ({ raw: w.replace(/’/g, "'"), w: w.toLowerCase().replace(/’/g, "'").replace(/^'+|'+$/g, '') }));
 const cap = (w) => w.charAt(0).toUpperCase() + w.slice(1);
 function hash(str){ let h = 0; for (const c of str) h = (h * 31 + c.charCodeAt(0)) | 0; return Math.abs(h); }
-function pickKeyword(text){
+function strongWord(text){
   const toks = tokens(text);
-  const pri = toks.find((t) => WARN.test(t.w) || STATUS.test(t.w) || PULSE.test(t.w)) || toks.find((t) => EMO.some(([r]) => r.test(t.w)));
-  if (pri) return pri;
-  const cands = toks.filter((t) => t.w.length >= 4 && !STOP.has(t.w));
-  return cands.sort((x, y) => y.w.length - x.w.length)[0] || null;
+  return toks.find((t) => WARN.test(t.w) || STATUS.test(t.w) || PULSE.test(t.w)) || toks.find((t) => EMO.some(([r]) => r.test(t.w))) || null;
 }
 function emojiFor(text){
-  for (const t of tokens(text)) for (const [r, e] of EMO) if (r.test(t.w)) return { e, w: t.w };
+  for (const t of tokens(text)) for (const [r, e] of EMO) if (r.test(t.w)) return { e, w: t.w, raw: t.raw };
   return null;
 }
+// Only make a card when the line has a word that clearly fits one; otherwise return null and keep things calm.
 function planCards(text, n){
   const toks = tokens(text), h = hash(text + n);
-  const kw = pickKeyword(text);
-  const word = kw ? kw.w : '';
-  const sub = SUBS[h % SUBS.length];
-  const emo = emojiFor(text);
+  if (!toks.length) return null;
   const numTok = toks.find((t) => /^\d+$/.test(t.w) || NUMW[t.w]);
-  if (!toks.length) return [{ type: 'pulse', bpm: 92 + h % 30 }, { type: 'emoji', title: 'Vibe', e: '🎧', label: 'instrumental', sub: 'just listen' }];
   if (numTok){
     const val = /^\d+$/.test(numTok.w) ? +numTok.w : NUMW[numTok.w];
     const after = toks[toks.indexOf(numTok) + 1];
-    return [{ type: 'counter', wide: true, title: cap(after && !STOP.has(after.w) ? after.w : 'Count'), val, label: after && !STOP.has(after.w) ? after.w : 'times', sub: 'and counting', e: emo ? emo.e : '💯' }];
+    if (val >= 2 && after && !STOP.has(after.w) && after.w.length > 2){
+      const emo = emojiFor(text);
+      return { type: 'counter', cards: [{ type: 'counter', wide: true, title: cap(after.w), val, label: after.w, sub: 'and counting', e: emo ? emo.e : '💯' }] };
+    }
   }
-  if (toks.some((t) => TALK.test(t.w)) || /\?/.test(text)){
+  const warn = toks.find((t) => WARN.test(t.w));
+  if (warn) return { type: 'warn', cards: [{ type: 'warn', title: 'Warning', text: warn.raw, sub: 'heads up' }, { type: 'pulse', bpm: 120 + h % 40 }] };
+  const st = toks.find((t) => STATUS.test(t.w));
+  if (st) return { type: 'status', cards: [{ type: 'status', wide: true, title: 'Status', text: st.raw, sub: 'right now', ico: /leave|leaving|gone/.test(st.w) ? '🚪' : /alone/.test(st.w) ? '🥀' : '🔒' }] };
+  const pu = toks.find((t) => PULSE.test(t.w));
+  if (pu) return { type: 'pulse', cards: [{ type: 'pulse', wide: true, bpm: 100 + h % 50 }] };
+  if (toks.length <= 12 && toks.some((t) => TALK.test(t.w))){
     const words = text.split(/\s+/); const mid = Math.ceil(words.length / 2);
-    return [{ type: 'chat', wide: true, title: 'Messages', a: words.slice(0, mid).join(' '), b: words.slice(mid).join(' ') }];
+    return { type: 'chat', cards: [{ type: 'chat', wide: true, a: words.slice(0, mid).join(' '), b: words.slice(mid).join(' ') }] };
   }
-  if (toks.some((t) => STATUS.test(t.w))){
-    const i = toks.findIndex((t) => STATUS.test(t.w));
-    const phrase = (toks[i].raw + (toks[i + 1] && toks[i + 1].w.length > 2 ? ' ' + toks[i + 1].raw : '')).slice(0, 18);
-    return [{ type: 'status', wide: true, title: 'Status', text: phrase, sub, ico: /leave|leaving|gone/.test(toks[i].w) ? '🚪' : '🔒' }];
-  }
-  if (toks.some((t) => WARN.test(t.w))) return [{ type: 'warn', title: 'Warning', text: word, sub: 'told you' }, { type: 'pulse', bpm: 120 + h % 40 }];
-  if (toks.some((t) => PULSE.test(t.w))) return [{ type: 'pulse', bpm: 100 + h % 50 }, { type: 'ring', title: cap(word || 'Feeling'), text: word, sub }];
-  const pick = h % 3;
-  if (emo && pick !== 2) return [{ type: 'ring', title: cap(word || 'Feeling'), text: word, sub }, { type: 'emoji', title: 'Mood', e: emo.e, label: emo.w, sub: 'right now' }];
-  if (pick === 0 || !word) return [{ type: 'ring', title: 'Level', text: word || 'vibing', sub }, { type: 'emoji', title: 'Mood', e: ['😮‍💨','🙄','😌','🥺','😏','🫠'][h % 6], label: 'mood', sub: 'right now' }];
-  if (pick === 1) return [{ type: 'status', wide: true, title: cap(word), text: word, sub, ico: ['✨','💫','🎯','🫧'][h % 4] }];
-  return [{ type: 'ring', title: cap(word), text: word, sub }, { type: 'pulse', bpm: 90 + h % 40 }];
+  const emo = emojiFor(text);
+  if (emo) return { type: 'emoji', cards: [{ type: 'emoji', wide: true, title: 'Mood', e: emo.e, label: emo.raw, sub: 'right now' }] };
+  return null;
 }
 const RING_C = 2 * Math.PI * 28;
 function buildCard(c){
@@ -634,9 +703,14 @@ function buildCard(c){
     setHd('Pulse');
     const n = el.querySelector('.bpm'), base = c.bpm;
     upd = (p, now) => { n.textContent = Math.round(base * (0.88 + 0.12 * ease(Math.min(1, p * 2))) + Math.sin(now / 300) * 2); };
+  } else if (c.type === 'np'){
+    el.innerHTML = hd('#1ed760', '', 'playing') + '<div class="bd"><div class="eq"><i></i><i></i><i></i><i></i><i></i></div><div style="min-width:0"><div class="t violet np-t"></div><div class="s np-a"></div><div class="bar"><b></b></div></div></div>';
+    setHd('Now playing'); el.querySelector('.np-t').textContent = c.title; el.querySelector('.np-a').textContent = c.artist;
+    const bar = el.querySelector('.bar b'); const eq = el.querySelector('.eq');
+    upd = () => { const it = items[cur]; const f = it && it.dur ? Math.min(1, nowMs() / 1000 / it.dur) : 0; bar.style.width = (f * 100).toFixed(1) + '%'; eq.classList.toggle('on', clock.playing); };
   } else if (c.type === 'chat'){
     el.innerHTML = hd('#2f7bff', '', 'iMessage') + '<div class="chat"></div>';
-    setHd('Him');
+    setHd('Messages');
     const box = el.querySelector('.chat'); let stage = 0;
     upd = (p) => {
       if (stage === 0 && p > 0.02){ stage = 1; box.innerHTML = '<div class="typing"><span></span><span></span><span></span></div>'; }
@@ -648,19 +722,33 @@ function buildCard(c){
 }
 const ease = (x) => 1 - Math.pow(1 - x, 3);
 const widBox = $('wid');
-let wid = { key: null, cards: [] };
-function showCards(specs, key){
+let wid = { key: null, cards: [], shownAt: 0, recent: [], anim: -1, mode: '' };
+const ANIMS = ['a-rise', 'a-slide', 'a-flip', 'a-zoom'];
+function showCards(cards, key, mode){
   if (wid.key === key) return;
-  wid.key = key;
+  wid.key = key; wid.mode = mode; wid.shownAt = performance.now();
   widBox.querySelectorAll('.wset').forEach((old) => { old.classList.add('out'); setTimeout(() => old.remove(), 380); });
-  const set = document.createElement('div'); set.className = 'wset';
-  wid.cards = specs.map(buildCard); set.append(...wid.cards); widBox.append(set);
+  let an; do { an = Math.floor(Math.random() * ANIMS.length); } while (an === wid.anim);
+  wid.anim = an;
+  const set = document.createElement('div'); set.className = 'wset ' + ANIMS[an];
+  wid.cards = cards.map(buildCard); set.append(...wid.cards); widBox.append(set);
 }
 function idleCards(){
   const it = items[cur];
-  if (!it) return [{ type: 'emoji', title: 'Skygate', e: '🎧', label: 'press play', sub: 'Spotify + SoundCloud' }, { type: 'ring', title: 'Queue', text: items.length + ' songs', sub: 'shuffled' }];
-  const h = hash(it.title);
-  return [{ type: 'pulse', bpm: 96 + h % 40 }, { type: 'ring', title: 'Song', text: 'progress', sub: it.artist || '' }];
+  if (!it) return [{ type: 'emoji', wide: true, title: 'Skygate', e: '🎧', label: 'Press play', sub: items.length + ' songs, Spotify + SoundCloud' }];
+  return [{ type: 'np', wide: true, title: it.title, artist: it.artist || '' }];
+}
+// called when the lyric line changes: show a fitting card if there is one, never the same kind twice in a row
+function cardsForLine(i, now){
+  const plan = i >= 0 ? planCards(lyr.lines[i].text, i) : null;
+  const since = now - wid.shownAt;
+  if (plan && since > 3500 && !wid.recent.includes(plan.type)){
+    wid.recent = [plan.type, ...wid.recent].slice(0, 2);
+    showCards(plan.cards, lyr.key + ':' + i, 'line');
+  } else if (!plan && wid.mode !== 'idle' && since > 9000){
+    wid.recent = wid.recent.slice(0, 1);
+    showCards(idleCards(), 'idle:' + lyr.key + ':' + i, 'idle');
+  }
 }
 
 function tick(){
@@ -675,8 +763,7 @@ function tick(){
       const anchor = lyrBox.clientHeight * 0.3;
       const target = i >= 0 ? lyr.els[i] : lyr.els[0];
       lyr.col.style.transform = 'translateY(' + Math.round(anchor - target.offsetTop) + 'px)';
-      if (i >= 0) showCards(planCards(lyr.lines[i].text, i), lyr.key + ':' + i);
-      else showCards(idleCards(), lyr.key + ':intro');
+      cardsForLine(i, now);
     }
     const a = i >= 0 ? lyr.lines[i].t : 0, b = lyr.lines[i + 1] ? lyr.lines[i + 1].t : a + 4000;
     const p = Math.max(0, Math.min(1, (t - a) / Math.max(500, b - a)));
@@ -684,7 +771,7 @@ function tick(){
     lyrBox.style.setProperty('--glow', clock.playing ? '0.28' : '0.1');
   } else {
     const it = items[cur];
-    showCards(idleCards(), 'idle:' + (it ? it.key : ''));
+    showCards(idleCards(), 'idle:' + (it ? it.key : ''), 'idle');
     const p = it && it.dur ? Math.min(1, nowMs() / 1000 / it.dur) : 0;
     wid.cards.forEach((c) => c._upd(p, now));
   }
