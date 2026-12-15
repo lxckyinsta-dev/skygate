@@ -55,6 +55,10 @@ li .covb{background:none;border:0;min-height:32px;min-width:32px;padding:0;color
 #npCover{width:56px;height:56px;border-radius:12px;object-fit:cover;flex:none}
 #npCover[hidden],#lcCover[hidden]{display:none}
 #lcCover{display:block;width:min(100%,320px);aspect-ratio:1;object-fit:cover;border-radius:16px;margin:0 auto 12px}
+#sync2{margin:10px 0;padding:12px;border:1px solid var(--line);border-radius:14px;background:#0e1022}
+#sync2 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}
+#sync2 input{flex:1 1 180px}
+#sync2[data-in="1"] .out,#sync2[data-in="0"] .in{display:none}
 #coverPick{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
 #lcVideo{display:block;width:100%;max-height:min(56vh,480px);background:#000;border-radius:14px;margin-bottom:10px;object-fit:contain}
 #lcVideo[hidden]{display:none}
@@ -278,6 +282,20 @@ details form{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
     </div>
     <details id="lcAdd" open>
       <summary>Add from your phone</summary>
+      <div id="sync2" data-in="0">
+        <div class="out">
+          <b>Sync your files between devices</b>
+          <p class="hint">Sign in with the same account on your computer and phone, and files you add show up on both.</p>
+          <form id="authForm" class="row">
+            <input type="email" id="authEmail" placeholder="Email" autocomplete="email" required aria-label="Email">
+            <input type="password" id="authPass" placeholder="Password (6+ characters)" autocomplete="current-password" minlength="6" required aria-label="Password">
+            <button type="submit" id="authIn">Sign in</button>
+            <button type="button" id="authUp">Create account</button>
+          </form>
+        </div>
+        <div class="in row"><span class="hint">Syncing as <b id="authWho"></b></span><button type="button" id="authOut">Sign out</button></div>
+        <p class="hint" id="syncMsg" aria-live="polite"></p>
+      </div>
       <p class="hint">Pick sounds or videos from Photos or Files: for example TikToks you saved with TikTok's own Save video button. They play here without TikTok or internet, and stay in Safari on this phone.</p>
       <div class="row"><label class="btn" for="lcPick" id="lcPickBtn" role="button" tabindex="0">Choose files</label>
       <input type="file" id="lcPick" accept="audio/*,video/*" multiple>
@@ -298,6 +316,7 @@ details form{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 </div>
 
 <script src="https://w.soundcloud.com/player/api.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 {
 const DEFAULT_SC = 'https://soundcloud.com/txpe-music/sets/ver-2-0-forever-changed';
@@ -630,6 +649,7 @@ $('lcPick').addEventListener('change', async (e) => {
     try { copy = new Blob([await f.arrayBuffer()], { type: f.type }); } catch (err) { bad++; continue; }
     const x = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), title: f.name.replace(/\.[a-z0-9]{2,4}$/i, '').replace(/[_]+/g, ' ').trim() || 'My sound', artist: 'On this phone', dur, type: f.type, blob: copy };
     try { await lcTx('readwrite', (st) => st.put(x)); } catch (err) { bad++; continue; }
+    syncPush(x.id, true);
     items.push(lcItem(x));
     const at = order.indexOf(cur); order.splice(at < 0 ? order.length : at + 1 + added, 0, items.length - 1); added++;
   }
@@ -727,6 +747,7 @@ async function nameByHearing(more){
       if (!fresh || fresh.userNamed) continue;
       fresh.title = title; fresh.autoNamed = true;
       await lcTx('readwrite', (st) => st.put(fresh)).catch(() => {});
+      syncPush(it.id);
       it.title = title; done++;
       lyrCache.delete(it.key);
       renderList();
@@ -751,6 +772,7 @@ async function removeLocal(key){
   const curKey = items[cur] && items[cur].key;
   await lcTx('readwrite', (st) => st.delete(it.id)).catch(() => {});
   dropCoverUrl(it.id);
+  syncDelete(it.id);
   items = items.filter((x) => x.key !== key);
   cur = items.findIndex((x) => x.key === curKey);
   rebuildOrder(true); renderList();
@@ -761,7 +783,7 @@ async function renameLocal(key){
   if (name === null || !name.trim()) return;
   it.title = name.trim().slice(0, 120);
   const rec = await lcTx('readonly', (st) => st.get(it.id)).catch(() => null);
-  if (rec){ rec.title = it.title; rec.userNamed = true; await lcTx('readwrite', (st) => st.put(rec)).catch(() => {}); }
+  if (rec){ rec.title = it.title; rec.userNamed = true; await lcTx('readwrite', (st) => st.put(rec)).catch(() => {}); syncPush(it.id); }
   lyrCache.delete(it.key);
   renderList();
   if (items[cur] === it){ showNow(); $('lcName').textContent = it.title; loadLyrics(it); }
@@ -804,8 +826,9 @@ async function imageCover(file){
 async function saveCover(id, blob, byYou){
   const rec = await lcTx('readonly', (st) => st.get(id)).catch(() => null);
   if (!rec) return;
-  if (blob){ rec.cover = blob; if (byYou) rec.userCover = true; } else rec.noCover = true;
+  if (blob){ rec.cover = blob; rec.coverSynced = false; if (byYou) rec.userCover = true; } else rec.noCover = true;
   await lcTx('readwrite', (st) => st.put(rec)).catch(() => {});
+  if (blob) syncPush(id);
   const it = items.find((y) => y.key === 'lc' + id);
   if (it && blob){ dropCoverUrl(id); it.cover = coverUrlFor(rec); renderList(); if (items[cur] === it){ showNow(); updateMediaSession(); } }
 }
@@ -837,6 +860,120 @@ function loadLocalFiles(){
     setTimeout(makeMissingCovers, 1500);
   }).catch(() => {});
 }
+
+/* ---------- sync between devices (your private Supabase project) ---------- */
+const SB_URL = 'https://griftlvofsnirfvvvdkk.supabase.co';
+const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdyaWZ0bHZvZnNuaXJmdnZ2ZGtrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTczMjkxODIsImV4cCI6MjExMjkwNTE4Mn0.UBIbXhGhGLg3L_WWE2w3zoAWyvdhQU00c_h94Z7calo';
+const sb = window.supabase ? window.supabase.createClient(SB_URL, SB_KEY) : null;
+let sbUser = null, syncBusy = Promise.resolve();
+function syncMsg(t){ $('syncMsg').textContent = t; }
+function setSignedIn(u){
+  sbUser = u;
+  $('sync2').dataset.in = u ? '1' : '0';
+  $('authWho').textContent = u ? u.email : '';
+}
+function later(fn){ syncBusy = syncBusy.then(fn, fn).catch(() => {}); return syncBusy; }
+function syncPush(id, withFile){
+  if (!sb || !sbUser) return;
+  later(async () => {
+    const rec = await lcTx('readonly', (st) => st.get(id)).catch(() => null);
+    if (!rec) return;
+    const dir = sbUser.id + '/';
+    if ((withFile || !rec.synced) && rec.blob){
+      syncMsg(`Uploading “${rec.title}”…`);
+      const up = await sb.storage.from('skygate').upload(dir + id, rec.blob, { upsert: true, contentType: rec.type || rec.blob.type || 'application/octet-stream' });
+      if (up.error){ syncMsg('Upload failed: ' + up.error.message); return; }
+    }
+    if (rec.cover && !rec.coverSynced){
+      await sb.storage.from('skygate').upload(dir + id + '.jpg', rec.cover, { upsert: true, contentType: 'image/jpeg' });
+    }
+    const row = { id, title: rec.title, artist: rec.artist, dur: rec.dur, type: rec.type, user_named: !!rec.userNamed, auto_named: !!rec.autoNamed, has_cover: !!rec.cover, user_cover: !!rec.userCover, updated_at: new Date().toISOString() };
+    const r = await sb.from('skygate_files').upsert(row);
+    if (r.error){ syncMsg('Sync failed: ' + r.error.message); return; }
+    const fresh = await lcTx('readonly', (st) => st.get(id)).catch(() => null);
+    if (fresh){ fresh.synced = true; if (fresh.cover) fresh.coverSynced = true; await lcTx('readwrite', (st) => st.put(fresh)).catch(() => {}); }
+    syncMsg('All synced.');
+  });
+}
+function syncDelete(id){
+  if (!sb || !sbUser) return;
+  later(async () => {
+    await sb.from('skygate_files').delete().eq('id', id);
+    await sb.storage.from('skygate').remove([sbUser.id + '/' + id, sbUser.id + '/' + id + '.jpg']);
+  });
+}
+function syncPull(){
+  if (!sb || !sbUser) return;
+  return later(async () => {
+    const { data: rows, error } = await sb.from('skygate_files').select('*');
+    if (error){ syncMsg('Couldn’t reach your synced files: ' + error.message); return; }
+    const local = (await lcTx('readonly', (st) => st.getAll()).catch(() => [])) || [];
+    const remoteIds = new Set(rows.map((r) => r.id));
+    let got = 0, changed = false;
+    // files removed on another device
+    for (const x of local){
+      if (x.synced && !remoteIds.has(x.id)){
+        await lcTx('readwrite', (st) => st.delete(x.id)).catch(() => {});
+        dropCoverUrl(x.id);
+        const k = 'lc' + x.id;
+        if (items[cur] && items[cur].key === k){ lcAudio.pause(); mode = 'idle'; cur = -1; showNow(); }
+        const curKey = items[cur] && items[cur].key;
+        items = items.filter((y) => y.key !== k); cur = items.findIndex((y) => y.key === curKey); changed = true;
+      }
+    }
+    for (const r of rows){
+      const mine = local.find((x) => x.id === r.id);
+      const dir = sbUser.id + '/';
+      if (!mine){
+        syncMsg(`Downloading “${r.title}”…`);
+        const f = await sb.storage.from('skygate').download(dir + r.id);
+        if (f.error) continue;
+        let cover = null;
+        if (r.has_cover){ const c = await sb.storage.from('skygate').download(dir + r.id + '.jpg'); if (!c.error) cover = c.data; }
+        const rec = { id: r.id, title: r.title, artist: r.artist, dur: r.dur, type: r.type, blob: new Blob([f.data], { type: r.type || '' }), cover, userNamed: r.user_named, autoNamed: r.auto_named, userCover: r.user_cover, synced: true, coverSynced: !!cover, noCover: !cover && /^video\//.test(r.type || '') ? undefined : undefined };
+        await lcTx('readwrite', (st) => st.put(rec)).catch(() => {});
+        if (!items.some((y) => y.key === 'lc' + r.id)){ items.push(lcItem(rec)); order.push(items.length - 1); }
+        got++; changed = true;
+      } else if (mine.synced && r.title && r.title !== mine.title){
+        mine.title = r.title; mine.userNamed = r.user_named; mine.autoNamed = r.auto_named;
+        if (r.has_cover && r.user_cover && !mine.userCover){
+          const c = await sb.storage.from('skygate').download(dir + r.id + '.jpg');
+          if (!c.error){ mine.cover = c.data; mine.coverSynced = true; mine.userCover = true; dropCoverUrl(mine.id); }
+        }
+        await lcTx('readwrite', (st) => st.put(mine)).catch(() => {});
+        const it = items.find((y) => y.key === 'lc' + r.id);
+        if (it){ it.title = mine.title; it.cover = coverUrlFor(mine); }
+        changed = true;
+      }
+    }
+    // files added here before signing in go up
+    const unsynced = local.filter((x) => !x.synced && !remoteIds.has(x.id));
+    if (changed){ rebuildOrder(true); renderList(); showNow(); }
+    unsynced.forEach((x) => syncPush(x.id, true));
+    syncMsg(got ? `Got ${got} ${got === 1 ? 'file' : 'files'} from your other device.` : (unsynced.length ? 'Uploading files from this device…' : 'All synced.'));
+  });
+}
+if (sb){
+  sb.auth.getSession().then(({ data }) => { setSignedIn(data.session ? data.session.user : null); if (sbUser) syncPull(); });
+  sb.auth.onAuthStateChange((ev, session) => { const was = sbUser && sbUser.id; setSignedIn(session ? session.user : null); if (sbUser && sbUser.id !== was) syncPull(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && sbUser) syncPull(); });
+  $('authForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    syncMsg('Signing in…');
+    const { error } = await sb.auth.signInWithPassword({ email: $('authEmail').value.trim(), password: $('authPass').value });
+    syncMsg(error ? (/confirm/i.test(error.message) ? 'Open the confirmation email first, then sign in.' : 'Sign-in failed: ' + error.message) : 'Signed in.');
+    if (!error) $('authPass').value = '';
+  });
+  $('authUp').addEventListener('click', async () => {
+    if (!$('authForm').reportValidity()) return;
+    syncMsg('Creating your account…');
+    const { data, error } = await sb.auth.signUp({ email: $('authEmail').value.trim(), password: $('authPass').value, options: { emailRedirectTo: location.origin + location.pathname } });
+    if (error){ syncMsg('Couldn’t create the account: ' + error.message); return; }
+    $('authPass').value = '';
+    syncMsg(data.session ? 'Account created and signed in.' : 'Account created. Check your email and tap the confirmation link, then sign in here.');
+  });
+  $('authOut').addEventListener('click', async () => { await sb.auth.signOut(); syncMsg('Signed out. Your files stay on this device.'); });
+} else { $('sync2').hidden = true; }
 
 /* ---------- lock screen controls ---------- */
 function updateMediaSession(){
