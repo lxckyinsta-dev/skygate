@@ -45,6 +45,16 @@ li.tt i{background:linear-gradient(135deg,#25f4ee,#fe2c55)}
 li .rm{background:none;border:0;color:var(--dim);min-height:32px;min-width:32px;padding:0;font-size:18px}
 #ttAdd textarea{width:100%;min-height:90px;font:14px/1.4 Inter,sans-serif;padding:10px;border-radius:12px;border:1px solid var(--line);background:#0e1022;color:var(--ink)}
 #ttAdd .row{margin-top:8px}
+#lcBox{display:none;padding:18px 16px;background:linear-gradient(135deg,#1c1240,#0e1022)}
+#lcBox .lcName{font-weight:700;margin-bottom:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#lcAudio{width:100%}
+.frames.lc #lcBox{display:block}
+.frames.lc #spBox,.frames.lc #scBox,.frames.lc #ytBox,.frames.lc #ttBox{display:none}
+.badge.lc{background:#7c5cff;color:#fff}
+li.lc i{background:#7c5cff}
+li .ren{background:none;border:0;color:var(--dim);min-height:32px;min-width:32px;padding:0;font-size:15px}
+#lcAdd .row{margin-top:8px;display:flex;gap:8px;flex-wrap:wrap}
+#lcPick{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
 
 /* lyrics */
 .stage{display:grid;gap:12px}
@@ -146,7 +156,8 @@ li .rm{background:none;border:0;color:var(--dim);min-height:32px;min-width:32px;
 #spLogin{border:1px solid #1f6f3d;background:#0f2a1a;border-radius:12px;padding:12px;font-size:14px}
 #spLogin p{margin:0 0 8px}
 .row{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}
-a.btn{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:#1a1e38;color:var(--ink);text-decoration:none;font:600 14px Inter,sans-serif}
+a.btn,label.btn{cursor:pointer}
+a.btn,label.btn{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:#1a1e38;color:var(--ink);text-decoration:none;font:600 14px Inter,sans-serif}
 a.btn.sp{background:var(--sp);border-color:var(--sp);color:#04140a}
 a.btn.small{min-height:36px;font-size:13px;margin-left:auto}
 
@@ -191,6 +202,7 @@ details form{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
     <div class="frames idle" id="frames">
       <div id="spBox"><div id="spEmbed"></div></div>
       <div id="ytBox"><div id="ytEmbed"></div></div>
+      <div id="lcBox"><div class="lcName" id="lcName"></div><audio id="lcAudio" controls playsinline preload="auto"></audio></div>
       <div id="ttBox"><iframe id="ttEmbed" allow="autoplay; fullscreen; encrypted-media; picture-in-picture" title="TikTok player"></iframe></div>
       <div id="scBox"><iframe id="scEmbed" allow="autoplay; encrypted-media" title="SoundCloud player"></iframe></div>
     </div>
@@ -245,8 +257,16 @@ details form{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
         <button data-f="sp" aria-pressed="false">Spotify</button>
         <button data-f="sc" aria-pressed="false">SoundCloud</button>
         <button data-f="tt" aria-pressed="false">TikTok</button>
+        <button data-f="lc" aria-pressed="false">My files</button>
       </div>
     </div>
+    <details id="lcAdd" open>
+      <summary>Add from your phone</summary>
+      <p class="hint">Pick sounds or videos from Photos or Files: for example TikToks you saved with TikTok's own Save video button. They play here without TikTok or internet, and stay in Safari on this phone.</p>
+      <div class="row"><label class="btn" for="lcPick" id="lcPickBtn" role="button" tabindex="0">Choose files</label>
+      <input type="file" id="lcPick" accept="audio/*,video/*" multiple></div>
+      <p class="hint" id="lcMsg" aria-live="polite"></p>
+    </details>
     <details id="ttAdd">
       <summary>Add TikTok sounds</summary>
       <p class="hint">In the TikTok app, open a saved sound, tap a video that uses it, then Share → Copy link. Paste the links here, one per line.</p>
@@ -316,17 +336,22 @@ function renderList(){
     mid.append(b, sm);
     const d = document.createElement('span'); d.textContent = fmt(it.dur);
     li.append(dot, mid, d);
-    if (it.src === 'tt'){
+    if (it.src === 'lc'){
+      const ren = document.createElement('button'); ren.className = 'ren'; ren.type = 'button'; ren.textContent = '✎';
+      ren.setAttribute('aria-label', 'Rename ' + it.title); ren.dataset.ren = it.key; li.append(ren);
+    }
+    if (it.src === 'tt' || it.src === 'lc'){
       const rm = document.createElement('button'); rm.className = 'rm'; rm.type = 'button'; rm.textContent = '×';
       rm.setAttribute('aria-label', 'Remove ' + it.title); rm.dataset.rm = it.key; li.append(rm);
     }
     return li;
   }));
-  const n = (s) => items.filter((x) => x.src === s).length, nTt = n('tt');
-  $('count').textContent = `${items.length} songs · ${n('sp')} Spotify · ${n('sc')} SoundCloud` + (nTt ? ` · ${nTt} TikTok` : '');
+  const n = (s) => items.filter((x) => x.src === s).length, nTt = n('tt'), nLc = n('lc');
+  $('count').textContent = `${items.length} songs · ${n('sp')} Spotify · ${n('sc')} SoundCloud` + (nTt ? ` · ${nTt} TikTok` : '') + (nLc ? ` · ${nLc} my file${nLc === 1 ? '' : 's'}` : '');
 }
 $('list').addEventListener('click', (e) => {
-  const rm = e.target.closest('.rm'); if (rm){ removeTikTok(rm.dataset.rm); return; }
+  const rm = e.target.closest('.rm'); if (rm){ rm.dataset.rm.startsWith('lc') ? removeLocal(rm.dataset.rm) : removeTikTok(rm.dataset.rm); return; }
+  const ren = e.target.closest('.ren'); if (ren){ renameLocal(ren.dataset.ren); return; }
   const li = e.target.closest('li'); if (li) playItem(+li.dataset.i);
 });
 function step(dir){
@@ -342,7 +367,7 @@ function showNow(){
   const src = $('npSrc');
   if (!it){ src.className = 'badge none'; src.textContent = 'Ready'; return; }
   src.className = 'badge ' + mode;
-  src.textContent = { yt: 'via YouTube', sp: 'Spotify', sc: 'SoundCloud', tt: 'TikTok' }[mode] || 'Ready';
+  src.textContent = { yt: 'via YouTube', sp: 'Spotify', sc: 'SoundCloud', tt: 'TikTok', lc: 'My file' }[mode] || 'Ready';
   $('npTitle').textContent = it.title;
   $('npArtist').textContent = it.artist;
   $('frames').className = 'frames ' + mode;
@@ -351,6 +376,7 @@ function showNow(){
   const li = document.querySelector(`#list li[data-i="${cur}"]`);
   if (li){ li.classList.add('on'); li.scrollIntoView({ block: 'nearest' }); }
   document.title = it.title + ' · Skygate';
+  updateMediaSession();
 }
 function setPlayBtn(playing){ $('play').textContent = playing ? '❚❚' : '▶'; if (playing) $('tapNext').hidden = true; }
 // move on once per song, whichever signal notices the end first
@@ -371,6 +397,8 @@ setInterval(() => {
       if (p / 1000 >= it.dur - 3) autoNext('watch-sc-end');
       else setClock(p, !paused);
     }));
+  } else if (mode === 'lc'){
+    if (lcAudio.ended) autoNext('watch-lc-end');
   } else if (mode === 'tt'){
     if (ttState === 0 && ttPlayedMs > 3000) autoNext('watch-tt-end');
   } else if (mode === 'yt' && ytReady){
@@ -388,12 +416,18 @@ function playItem(i){
   // phones sometimes block starting the next song by itself; offer a button if it hasn't started
   setTimeout(() => { if (items[cur] === it && !clock.playing && nowMs() < 1000) $('tapNext').hidden = false; }, 6000);
   if (mode === 'tt' && it.src !== 'tt') stopTikTok();
+  if (it.src !== 'lc') lcAudio.pause();
   mode = it.src === 'sp' && viaYt && it.yt && it.yt.length ? 'yt' : it.src;
   it.ytTry = 0;
   showNow();
   loadLyrics(it);
   setClock(0, false);
-  if (mode === 'tt'){
+  if (mode === 'lc'){
+    if (scWidget){ suppressScUntil = performance.now() + 1500; scWidget.pause(); }
+    if (spCtl && spPlaying) spCtl.pause();
+    if (ytReady) yt.pauseVideo();
+    playLocal(it);
+  } else if (mode === 'tt'){
     if (scWidget){ suppressScUntil = performance.now() + 1500; scWidget.pause(); }
     if (spCtl && spPlaying) spCtl.pause();
     if (ytReady) yt.pauseVideo();
@@ -430,7 +464,8 @@ $('prev').addEventListener('click', () => step(-1));
 $('play').addEventListener('click', () => {
   const it = items[cur];
   if (!it){ playItem(order[0]); return; }
-  if (mode === 'tt'){ ttSend(ttPlaying ? 'pause' : 'play'); }
+  if (mode === 'lc'){ if (lcAudio.paused) lcAudio.play().catch(() => {}); else lcAudio.pause(); }
+  else if (mode === 'tt'){ ttSend(ttPlaying ? 'pause' : 'play'); }
   else if (mode === 'yt' && ytReady){ if (yt.getPlayerState() === 1) yt.pauseVideo(); else yt.playVideo(); }
   else if (mode === 'sp') spCtl && spCtl.togglePlay();
   else scWidget && scWidget.toggle();
@@ -473,6 +508,7 @@ window.onSpotifyIframeApiReady = (API) => {
         if ((atEnd || stoppedNearEnd) && spEndedKey !== it.key && performance.now() - spStartAt > 2500){ spEndedKey = it.key; spPlaying = false; autoNext(atEnd ? 'sp-atEnd ' + d.position + '/' + d.duration : 'sp-stopped'); return; }
       }
       if (playing && !spPlaying && scWidget){ suppressScUntil = performance.now() + 1500; scWidget.pause(); }
+      if (playing && mode !== 'lc') lcAudio.pause();
       if (playing && !spPlaying && mode !== 'sp' && spCtl) spCtl.pause();
       spPlaying = playing;
       spLast = { pos: d.position, dur: d.duration };
@@ -492,7 +528,7 @@ window.onYouTubeIframeAPIReady = () => {
         if (mode !== 'yt') return;
         const st = e.data, t = yt.getCurrentTime() * 1000;
         if (st === 1){
-          setClock(t, true); setPlayBtn(true);
+          setClock(t, true); setPlayBtn(true); lcAudio.pause();
           if (scWidget){ suppressScUntil = performance.now() + 1500; scWidget.pause(); }
           if (spCtl && spPlaying) spCtl.pause();
         } else if (st === 2 || st === 3){ setClock(t, false); if (st === 2) setPlayBtn(false); }
@@ -518,6 +554,102 @@ function playItemSpotifyFallback(it){
 }
 // YouTube doesn't stream its position, so read it a few times a second while it plays
 setInterval(() => { if (mode === 'yt' && ytReady && yt.getPlayerState && yt.getPlayerState() === 1) setClock(yt.getCurrentTime() * 1000, true); }, 400);
+
+/* ---------- My files (sounds and videos saved on this phone) ---------- */
+const lcAudio = $('lcAudio');
+let lcUrl = null;
+const lcDb = new Promise((res, rej) => {
+  if (!window.indexedDB){ rej(new Error('no storage')); return; }
+  const r = indexedDB.open('skygate-files', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('files', { keyPath: 'id' });
+  r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+});
+function lcTx(modeRw, fn){ return lcDb.then((db) => new Promise((res, rej) => { const t = db.transaction('files', modeRw); const out = fn(t.objectStore('files')); t.oncomplete = () => res(out && out.result); t.onerror = () => rej(t.error); })); }
+function lcItem(x){ return { key: 'lc' + x.id, src: 'lc', id: x.id, title: x.title, artist: x.artist || 'On this phone', dur: x.dur || 0 }; }
+function fileDuration(blob){
+  return new Promise((res) => { const a = new Audio(); const u = URL.createObjectURL(blob); const done = (d) => { URL.revokeObjectURL(u); res(d); };
+    a.preload = 'metadata'; a.onloadedmetadata = () => done(isFinite(a.duration) ? a.duration : 0); a.onerror = () => done(-1); setTimeout(() => done(0), 8000); a.src = u; });
+}
+$('lcPick').addEventListener('change', async (e) => {
+  const files = [...e.target.files]; e.target.value = '';
+  if (!files.length) return;
+  $('lcMsg').textContent = 'Adding…';
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  let added = 0, bad = 0;
+  for (const f of files){
+    const dur = await fileDuration(f);
+    if (dur < 0){ bad++; continue; }
+    const x = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), title: f.name.replace(/\.[a-z0-9]{2,4}$/i, '').replace(/[_]+/g, ' ').trim() || 'My sound', artist: 'On this phone', dur, type: f.type, blob: f };
+    try { await lcTx('readwrite', (st) => st.put(x)); } catch (err) { bad++; continue; }
+    items.push(lcItem(x));
+    const at = order.indexOf(cur); order.splice(at < 0 ? order.length : at + 1 + added, 0, items.length - 1); added++;
+  }
+  renderList();
+  $('lcMsg').textContent = (added ? added + (added === 1 ? ' file added' : ' files added') + '. Tap one in the list to play it.' : 'Nothing added.') + (bad ? ' ' + bad + (bad === 1 ? " file couldn't" : " files couldn't") + ' be played on this phone.' : '');
+});
+$('lcPickBtn').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); $('lcPick').click(); } });
+async function playLocal(it){
+  const rec = await lcTx('readonly', (st) => st.get(it.id)).catch(() => null);
+  if (items[cur] !== it) return;
+  if (!rec || !rec.blob){ lyrMsg("This file isn't stored on this phone any more. Remove it with × and add it again."); return; }
+  if (lcUrl) URL.revokeObjectURL(lcUrl);
+  lcUrl = URL.createObjectURL(rec.blob);
+  $('lcName').textContent = it.title;
+  lcAudio.src = lcUrl;
+  lcAudio.play().catch(() => { $('tapNext').hidden = false; });
+}
+lcAudio.addEventListener('play', () => {
+  if (mode !== 'lc') return;
+  if (scWidget){ suppressScUntil = performance.now() + 1500; scWidget.pause(); }
+  if (spCtl && spPlaying) spCtl.pause();
+  if (ytReady) yt.pauseVideo();
+});
+lcAudio.addEventListener('playing', () => { if (mode === 'lc'){ setClock(lcAudio.currentTime * 1000, true); setPlayBtn(true); } });
+lcAudio.addEventListener('timeupdate', () => { if (mode === 'lc') setClock(lcAudio.currentTime * 1000, !lcAudio.paused); });
+lcAudio.addEventListener('pause', () => { if (mode === 'lc'){ setClock(lcAudio.currentTime * 1000, false); setPlayBtn(false); } });
+lcAudio.addEventListener('ended', () => { if (mode === 'lc'){ setClock(lcAudio.currentTime * 1000, false); setPlayBtn(false); autoNext('lc-end'); } });
+lcAudio.addEventListener('loadedmetadata', () => { const it = items[cur]; if (mode === 'lc' && it && it.src === 'lc' && isFinite(lcAudio.duration) && Math.abs(it.dur - lcAudio.duration) > 1){ it.dur = lcAudio.duration; renderList(); } });
+async function removeLocal(key){
+  const it = items.find((x) => x.key === key); if (!it) return;
+  if (items[cur] === it){ lcAudio.pause(); lcAudio.removeAttribute('src'); mode = 'idle'; cur = -1; showNow(); }
+  const curKey = items[cur] && items[cur].key;
+  await lcTx('readwrite', (st) => st.delete(it.id)).catch(() => {});
+  items = items.filter((x) => x.key !== key);
+  cur = items.findIndex((x) => x.key === curKey);
+  rebuildOrder(true); renderList();
+}
+async function renameLocal(key){
+  const it = items.find((x) => x.key === key); if (!it) return;
+  const name = prompt('Name this sound (for lyrics, use "Song - Artist")', it.title);
+  if (name === null || !name.trim()) return;
+  it.title = name.trim().slice(0, 120);
+  const rec = await lcTx('readonly', (st) => st.get(it.id)).catch(() => null);
+  if (rec){ rec.title = it.title; await lcTx('readwrite', (st) => st.put(rec)).catch(() => {}); }
+  lyrCache.delete(it.key);
+  renderList();
+  if (items[cur] === it){ showNow(); $('lcName').textContent = it.title; loadLyrics(it); }
+}
+function loadLocalFiles(){
+  return lcTx('readonly', (st) => st.getAll()).then((rows) => {
+    (rows || []).forEach((x) => { if (!items.some((y) => y.key === 'lc' + x.id)) items.push(lcItem(x)); });
+  }).catch(() => {});
+}
+
+/* ---------- lock screen controls ---------- */
+function updateMediaSession(){
+  if (!('mediaSession' in navigator)) return;
+  const it = items[cur]; if (!it) return;
+  try { navigator.mediaSession.metadata = new MediaMetadata({ title: it.title, artist: it.artist, album: 'Skygate' }); } catch (e) {}
+}
+if ('mediaSession' in navigator){
+  const ms = navigator.mediaSession;
+  try {
+    ms.setActionHandler('nexttrack', () => step(1));
+    ms.setActionHandler('previoustrack', () => step(-1));
+    ms.setActionHandler('play', () => $('play').click());
+    ms.setActionHandler('pause', () => $('play').click());
+  } catch (e) {}
+}
 
 /* ---------- TikTok (official embed player) ---------- */
 const ttFrame = $('ttEmbed');
@@ -614,9 +746,10 @@ function loadSoundCloud(url){
     scWidget.bind(SC.Widget.Events.PLAY, () => {
       if (spCtl && spPlaying) spCtl.pause();
       if (ytReady && mode !== 'yt') yt.pauseVideo();
+      if (performance.now() > suppressScUntil) lcAudio.pause();
       scWidget.getCurrentSoundIndex((idx) => {
         const k = items.findIndex((x) => x.src === 'sc' && x.i === idx);
-        if (k >= 0 && k !== cur && performance.now() > suppressScUntil){ cur = k; if (mode === 'tt') stopTikTok(); mode = 'sc'; if (ytReady) yt.pauseVideo(); showNow(); loadLyrics(items[k]); }
+        if (k >= 0 && k !== cur && performance.now() > suppressScUntil){ cur = k; if (mode === 'tt') stopTikTok(); lcAudio.pause(); mode = 'sc'; if (ytReady) yt.pauseVideo(); showNow(); loadLyrics(items[k]); }
       });
       scWidget.getPosition((p) => setClock(p, true));
       if (items[cur] && items[cur].src === 'sc') setPlayBtn(true);
@@ -751,6 +884,7 @@ async function loadLyrics(it){
   const key = it.key;
   lyr = { key, lines: [], scale: 1, idx: -2, credit: '', els: null, col: null, offset: 0 };
   $('sync').hidden = true;
+  if (it.src === 'lc' && (it.dur < 90 || !/[a-z]{3}/i.test(it.title) || /^(img|video|rpreplay|screen ?recording|trim|copy|audio)[\s_-]*\d/i.test(it.title))){ lyrMsg('No lyrics for short clips. If this is a full song, tap ✎ in the list and name it like "Song - Artist" to look them up.'); return; }
   if (it.src === 'tt'){ lyrMsg('TikTok clips are short snippets, so there are no synced lyrics for them.'); return; }
   lyrMsg('Finding lyrics…');
   let res = lyrCache.get(key);
@@ -965,9 +1099,10 @@ $('viaYt').addEventListener('change', (e) => { viaYt = e.target.checked; store.s
 Promise.all([
   fetch('spotify-tracks.json').then((r) => r.json()),
   fetch('youtube-ids.json').then((r) => r.ok ? r.json() : {}).catch(() => ({})),
-]).then(([rows, ytIds]) => {
+]).then(async ([rows, ytIds]) => {
   items = rows.map(([id, title, artist, d]) => ({ key: 'sp' + id, src: 'sp', id, title, artist, dur: toSec(d), yt: ytIds[id] || null })).concat(items.filter((x) => x.src !== 'sp'));
   ttSaved.forEach((x) => { if (!items.some((y) => y.key === 'tt' + x.id)) items.push(ttItem(x)); });
+  await loadLocalFiles();
   const y = document.createElement('script'); y.src = 'https://www.youtube.com/iframe_api'; document.body.append(y);
   rebuildOrder(false); renderList();
   const s = document.createElement('script'); s.src = 'https://open.spotify.com/embed/iframe-api/v1'; document.body.append(s);
