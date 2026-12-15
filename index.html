@@ -48,6 +48,12 @@ li .rm{background:none;border:0;color:var(--dim);min-height:32px;min-width:32px;
 #lcBox{display:none;padding:18px 16px;background:linear-gradient(135deg,#1c1240,#0e1022)}
 #lcBox .lcName{font-weight:700;margin-bottom:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #lcAudio{width:100%}
+#lcVideo{display:block;width:100%;max-height:min(56vh,480px);background:#000;border-radius:14px;margin-bottom:10px;object-fit:contain}
+#lcVideo[hidden]{display:none}
+#lcBox .row{margin-top:8px;display:flex;gap:8px}
+.nprow{display:flex;align-items:center;gap:6px;min-width:0}
+#npRename{min-height:32px;min-width:32px;padding:0;background:none;border:0;color:var(--dim);font-size:15px;flex:none}
+#npRename[hidden]{display:none}
 .frames.lc #lcBox{display:block}
 .frames.lc #spBox,.frames.lc #scBox,.frames.lc #ytBox,.frames.lc #ttBox{display:none}
 .badge.lc{background:#7c5cff;color:#fff}
@@ -197,12 +203,12 @@ details form{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
   <section id="player" class="card" aria-label="Now playing">
     <div class="meta">
       <span class="badge none" id="npSrc">Ready</span>
-      <div style="flex:1"><div id="npTitle">Pick a song, or press play</div><div id="npArtist">Spotify and SoundCloud in one queue</div></div>
+      <div style="flex:1;min-width:0"><div class="nprow"><div id="npTitle">Pick a song, or press play</div><button type="button" id="npRename" hidden aria-label="Rename this song" title="Rename">✎</button></div><div id="npArtist">Spotify and SoundCloud in one queue</div></div>
     </div>
     <div class="frames idle" id="frames">
       <div id="spBox"><div id="spEmbed"></div></div>
       <div id="ytBox"><div id="ytEmbed"></div></div>
-      <div id="lcBox"><div class="lcName" id="lcName"></div><audio id="lcAudio" controls playsinline preload="auto"></audio></div>
+      <div id="lcBox"><div class="lcName" id="lcName"></div><video id="lcVideo" muted playsinline preload="auto" hidden></video><audio id="lcAudio" controls playsinline preload="auto"></audio><div class="row"><button type="button" id="lcLoop" aria-pressed="false">Repeat</button></div></div>
       <div id="ttBox"><iframe id="ttEmbed" allow="autoplay; fullscreen; encrypted-media; picture-in-picture" title="TikTok player"></iframe></div>
       <div id="scBox"><iframe id="scEmbed" allow="autoplay; encrypted-media" title="SoundCloud player"></iframe></div>
     </div>
@@ -305,6 +311,22 @@ let suppressScUntil = 0;
 function setClock(posMs, playing){ clock.pos = posMs; clock.at = performance.now(); clock.playing = playing; }
 function nowMs(){ return clock.pos + (clock.playing ? performance.now() - clock.at : 0); }
 
+/* ---------- your own names for songs ---------- */
+let renames = store.get('renames', {});
+function named(it){ const r = renames[it.key]; if (r && it.src !== 'lc'){ if (!it.orig) it.orig = it.title; it.title = r; } return it; }
+$('npRename').addEventListener('click', () => {
+  const it = items[cur]; if (!it) return;
+  if (it.src === 'lc'){ renameLocal(it.key); return; }
+  const name = prompt('Rename this song (leave empty to go back to "' + (it.orig || it.title) + '")', it.title);
+  if (name === null) return;
+  const v = name.trim().slice(0, 120);
+  if (v){ if (!it.orig) it.orig = it.title; it.title = v; renames[it.key] = v; }
+  else { if (it.orig) it.title = it.orig; delete renames[it.key]; }
+  store.set('renames', renames);
+  lyrCache.delete(it.key);
+  renderList(); showNow(); loadLyrics(it);
+});
+
 /* ---------- queue ---------- */
 function rebuildOrder(keepCurrent){
   const base = items.map((_, i) => i);
@@ -323,6 +345,7 @@ function visible(){
   });
 }
 function renderList(){
+  items.forEach(named);
   const list = $('list');
   list.replaceChildren(...visible().map((i) => {
     const it = items[i];
@@ -365,6 +388,7 @@ function step(dir){
 function showNow(){
   const it = items[cur];
   const src = $('npSrc');
+  $('npRename').hidden = !it;
   if (!it){ src.className = 'badge none'; src.textContent = 'Ready'; return; }
   src.className = 'badge ' + mode;
   src.textContent = { yt: 'via YouTube', sp: 'Spotify', sc: 'SoundCloud', tt: 'TikTok', lc: 'My file' }[mode] || 'Ready';
@@ -398,7 +422,7 @@ setInterval(() => {
       else setClock(p, !paused);
     }));
   } else if (mode === 'lc'){
-    if (lcAudio.ended) autoNext('watch-lc-end');
+    if (lcAudio.ended && !repeatOn) autoNext('watch-lc-end');
   } else if (mode === 'tt'){
     if (ttState === 0 && ttPlayedMs > 3000) autoNext('watch-tt-end');
   } else if (mode === 'yt' && ytReady){
@@ -416,7 +440,7 @@ function playItem(i){
   // phones sometimes block starting the next song by itself; offer a button if it hasn't started
   setTimeout(() => { if (items[cur] === it && !clock.playing && nowMs() < 1000) $('tapNext').hidden = false; }, 6000);
   if (mode === 'tt' && it.src !== 'tt') stopTikTok();
-  if (it.src !== 'lc') lcAudio.pause();
+  if (it.src !== 'lc'){ lcAudio.pause(); lcVideo.pause(); }
   mode = it.src === 'sp' && viaYt && it.yt && it.yt.length ? 'yt' : it.src;
   it.ytTry = 0;
   showNow();
@@ -596,8 +620,24 @@ async function playLocal(it){
   lcUrl = URL.createObjectURL(rec.blob);
   $('lcName').textContent = it.title;
   lcAudio.src = lcUrl;
+  const isVideo = /^video\//.test(rec.type || rec.blob.type || '');
+  lcVideo.hidden = true;
+  if (isVideo) lcVideo.src = lcUrl; else lcVideo.removeAttribute('src');
   lcAudio.play().catch(() => { $('tapNext').hidden = false; });
 }
+const lcVideo = $('lcVideo');
+lcVideo.addEventListener('loadedmetadata', () => { lcVideo.hidden = !(lcVideo.videoWidth > 0); syncVideo(true); });
+function syncVideo(force){
+  if (!lcVideo.getAttribute('src') || lcVideo.hidden) return;
+  if (force || Math.abs(lcVideo.currentTime - lcAudio.currentTime) > 0.35) { try { lcVideo.currentTime = lcAudio.currentTime; } catch (e) {} }
+  if (lcAudio.paused && !lcVideo.paused) lcVideo.pause();
+  if (!lcAudio.paused && lcVideo.paused && !document.hidden) lcVideo.play().catch(() => {});
+}
+['play', 'pause', 'seeked', 'timeupdate'].forEach((ev) => lcAudio.addEventListener(ev, () => syncVideo(ev === 'seeked')));
+document.addEventListener('visibilitychange', () => { if (!document.hidden) syncVideo(true); });
+lcVideo.addEventListener('click', () => { if (lcAudio.paused) lcAudio.play().catch(() => {}); else lcAudio.pause(); });
+let repeatOn = false;
+$('lcLoop').addEventListener('click', () => { repeatOn = !repeatOn; lcAudio.loop = repeatOn; $('lcLoop').setAttribute('aria-pressed', repeatOn); $('lcLoop').textContent = repeatOn ? 'Repeat: on' : 'Repeat'; });
 lcAudio.addEventListener('play', () => {
   if (mode !== 'lc') return;
   if (scWidget){ suppressScUntil = performance.now() + 1500; scWidget.pause(); }
@@ -607,7 +647,7 @@ lcAudio.addEventListener('play', () => {
 lcAudio.addEventListener('playing', () => { if (mode === 'lc'){ setClock(lcAudio.currentTime * 1000, true); setPlayBtn(true); } });
 lcAudio.addEventListener('timeupdate', () => { if (mode === 'lc') setClock(lcAudio.currentTime * 1000, !lcAudio.paused); });
 lcAudio.addEventListener('pause', () => { if (mode === 'lc'){ setClock(lcAudio.currentTime * 1000, false); setPlayBtn(false); } });
-lcAudio.addEventListener('ended', () => { if (mode === 'lc'){ setClock(lcAudio.currentTime * 1000, false); setPlayBtn(false); autoNext('lc-end'); } });
+lcAudio.addEventListener('ended', () => { if (mode === 'lc' && repeatOn){ lcAudio.currentTime = 0; lcAudio.play().catch(() => {}); return; } if (mode === 'lc'){ setClock(lcAudio.currentTime * 1000, false); setPlayBtn(false); autoNext('lc-end'); } });
 lcAudio.addEventListener('loadedmetadata', () => { const it = items[cur]; if (mode === 'lc' && it && it.src === 'lc' && isFinite(lcAudio.duration) && Math.abs(it.dur - lcAudio.duration) > 1){ it.dur = lcAudio.duration; renderList(); } });
 async function removeLocal(key){
   const it = items.find((x) => x.key === key); if (!it) return;
