@@ -29,10 +29,13 @@ h1{font:700 clamp(32px,6vw,46px)/1.05 Outfit,sans-serif;margin:0}
 #npTitle{font:700 19px/1.2 Outfit,sans-serif;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #npArtist{color:var(--dim);font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .frames{border-radius:12px;overflow:hidden;background:#000}
-#spBox{height:152px}#scBox{height:166px}
-#spBox iframe,#scBox iframe{width:100%;height:100%;border:0;display:block}
-.frames.sp #scBox,.frames.sc #spBox{display:none}
+#spBox{height:152px}#scBox{height:166px}#ytBox{height:clamp(170px,30vw,240px)}
+#spBox iframe,#scBox iframe,#ytBox iframe{width:100%;height:100%;border:0;display:block}
+.frames #ytBox{display:none}
+.frames.yt #ytBox{display:block}
+.frames.yt #spBox,.frames.yt #scBox,.frames.sp #scBox,.frames.sc #spBox{display:none}
 .frames.idle #scBox{display:none}
+.badge.yt{background:#ff0033;color:#fff}
 
 /* lyrics */
 .stage{display:grid;gap:12px}
@@ -178,6 +181,7 @@ details form{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
     </div>
     <div class="frames idle" id="frames">
       <div id="spBox"><div id="spEmbed"></div></div>
+      <div id="ytBox"><div id="ytEmbed"></div></div>
       <div id="scBox"><iframe id="scEmbed" allow="autoplay; encrypted-media" title="SoundCloud player"></iframe></div>
     </div>
     <div id="spLogin" hidden>
@@ -216,6 +220,9 @@ details form{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
         <button type="submit">Use</button>
       </form>
       <p class="hint" id="scHint"></p>
+      <label class="hint" style="display:flex;gap:8px;align-items:center;margin-top:8px">
+        <input type="checkbox" id="viaYt" style="flex:none;min-height:0;width:20px;height:20px"> Play Spotify songs in full from YouTube (Spotify only gives previews here)
+      </label>
       <p class="hint">Lyrics come from LRCLIB, a free lyrics library. Sped-up and slowed versions are re-timed to match; mashups have none.</p>
     </details>
   </section>
@@ -252,6 +259,8 @@ let cur = -1;              // index into items
 let shuffle = store.get('shuffle', true);
 let filter = 'all', query = '';
 let scUrl = store.get('scUrl', DEFAULT_SC);
+let viaYt = store.get('viaYt', true);
+let mode = 'idle';
 const clock = { pos: 0, at: 0, playing: false };   // ms, performance.now()
 let suppressScUntil = 0;
 
@@ -307,12 +316,12 @@ function showNow(){
   const it = items[cur];
   const src = $('npSrc');
   if (!it){ src.className = 'badge none'; src.textContent = 'Ready'; return; }
-  src.className = 'badge ' + it.src;
-  src.textContent = it.src === 'sp' ? 'Spotify' : 'SoundCloud';
+  src.className = 'badge ' + mode;
+  src.textContent = mode === 'yt' ? 'via YouTube' : mode === 'sp' ? 'Spotify' : 'SoundCloud';
   $('npTitle').textContent = it.title;
   $('npArtist').textContent = it.artist;
-  $('frames').className = 'frames ' + it.src;
-  if (it.src === 'sc') $('spLogin').hidden = true;
+  $('frames').className = 'frames ' + mode;
+  if (mode !== 'sp') $('spLogin').hidden = true;
   document.querySelectorAll('#list li.on').forEach((li) => li.classList.remove('on'));
   const li = document.querySelector(`#list li[data-i="${cur}"]`);
   if (li){ li.classList.add('on'); li.scrollIntoView({ block: 'nearest' }); }
@@ -336,7 +345,9 @@ setInterval(() => {
       if (p / 1000 >= it.dur - 3) autoNext('watch-sc-end');
       else setClock(p, !paused);
     }));
-  } else if (it.src === 'sp' && spLast.dur && spLast.pos >= spLast.dur - 2000){
+  } else if (mode === 'yt' && ytReady){
+    if (yt.getPlayerState() === 0) autoNext('watch-yt-end');
+  } else if (mode === 'sp' && spLast.dur && spLast.pos >= spLast.dur - 2000){
     autoNext('watch-sp-end');
   }
 }, 1000);
@@ -348,10 +359,17 @@ function playItem(i){
   cur = i; endedKey = null; $('tapNext').hidden = true;
   // phones sometimes block starting the next song by itself; offer a button if it hasn't started
   setTimeout(() => { if (items[cur] === it && !clock.playing && nowMs() < 1000) $('tapNext').hidden = false; }, 6000);
+  mode = it.src === 'sp' && viaYt && it.yt && it.yt.length ? 'yt' : it.src;
+  it.ytTry = 0;
   showNow();
   loadLyrics(it);
   setClock(0, false);
-  if (it.src === 'sp'){
+  if (mode === 'yt'){
+    if (scWidget){ suppressScUntil = performance.now() + 1500; scWidget.pause(); }
+    if (spCtl && spPlaying) spCtl.pause();
+    playYt(it);
+  } else if (it.src === 'sp'){
+    if (ytReady) yt.pauseVideo();
     if (scWidget){ suppressScUntil = performance.now() + 1500; scWidget.pause(); }
     spStartAt = performance.now(); spEndedKey = null;
     if (spCtl){
@@ -362,6 +380,7 @@ function playItem(i){
     }
   } else {
     if (spCtl && spPlaying) spCtl.pause();
+    if (ytReady) yt.pauseVideo();
     if (scWidget){
       suppressScUntil = performance.now() + 1500;
       scWidget.skip(it.i);
@@ -377,7 +396,8 @@ $('prev').addEventListener('click', () => step(-1));
 $('play').addEventListener('click', () => {
   const it = items[cur];
   if (!it){ playItem(order[0]); return; }
-  if (it.src === 'sp') spCtl && spCtl.togglePlay();
+  if (mode === 'yt' && ytReady){ if (yt.getPlayerState() === 1) yt.pauseVideo(); else yt.playVideo(); }
+  else if (mode === 'sp') spCtl && spCtl.togglePlay();
   else scWidget && scWidget.toggle();
 });
 $('shuf').setAttribute('aria-pressed', shuffle);
@@ -402,7 +422,7 @@ window.onSpotifyIframeApiReady = (API) => {
     ctl.addListener('playback_update', (e) => {
       const d = e.data, playing = !d.isPaused && !d.isBuffering;
       const it = items[cur];
-      if (it && it.src === 'sp'){
+      if (it && mode === 'sp'){
         const isPreview = d.duration && d.duration < 31000 && it.dur > 45;
         if (d.duration) $('spLogin').hidden = !isPreview;
         $('openApp').href = 'https://open.spotify.com/track/' + it.id;
@@ -418,11 +438,51 @@ window.onSpotifyIframeApiReady = (API) => {
         if ((atEnd || stoppedNearEnd) && spEndedKey !== it.key && performance.now() - spStartAt > 2500){ spEndedKey = it.key; spPlaying = false; autoNext(atEnd ? 'sp-atEnd ' + d.position + '/' + d.duration : 'sp-stopped'); return; }
       }
       if (playing && !spPlaying && scWidget){ suppressScUntil = performance.now() + 1500; scWidget.pause(); }
+      if (playing && !spPlaying && mode !== 'sp' && spCtl) spCtl.pause();
       spPlaying = playing;
       spLast = { pos: d.position, dur: d.duration };
     });
   });
 };
+
+/* ---------- YouTube (full-length Spotify songs) ---------- */
+let yt = null, ytReady = false, ytTimer = null;
+window.onYouTubeIframeAPIReady = () => {
+  yt = new YT.Player('ytEmbed', {
+    width: '100%', height: '100%',
+    playerVars: { playsinline: 1, rel: 0, modestbranding: 1, autoplay: 0 },
+    events: {
+      onReady: () => { ytReady = true; if (mode === 'yt' && items[cur]) playYt(items[cur]); },
+      onStateChange: (e) => {
+        if (mode !== 'yt') return;
+        const st = e.data, t = yt.getCurrentTime() * 1000;
+        if (st === 1){
+          setClock(t, true); setPlayBtn(true);
+          if (scWidget){ suppressScUntil = performance.now() + 1500; scWidget.pause(); }
+          if (spCtl && spPlaying) spCtl.pause();
+        } else if (st === 2 || st === 3){ setClock(t, false); if (st === 2) setPlayBtn(false); }
+        else if (st === 0){ setClock(t, false); setPlayBtn(false); autoNext('yt-end'); }
+      },
+      onError: () => {
+        // this upload can't be played inside other sites; try the next match, then fall back to the Spotify preview
+        const it = items[cur]; if (mode !== 'yt' || !it) return;
+        it.ytTry = (it.ytTry || 0) + 1;
+        if (it.yt && it.ytTry < it.yt.length) playYt(it);
+        else { mode = 'sp'; showNow(); playItemSpotifyFallback(it); }
+      },
+    },
+  });
+};
+function playYt(it){
+  if (!ytReady) return;               // onReady will start it
+  yt.loadVideoById(it.yt[it.ytTry || 0]);
+}
+function playItemSpotifyFallback(it){
+  spStartAt = performance.now(); spEndedKey = null;
+  if (spCtl){ spCtl.loadUri('spotify:track:' + it.id); setTimeout(() => spCtl.play(), 700); }
+}
+// YouTube doesn't stream its position, so read it a few times a second while it plays
+setInterval(() => { if (mode === 'yt' && ytReady && yt.getPlayerState && yt.getPlayerState() === 1) setClock(yt.getCurrentTime() * 1000, true); }, 400);
 
 /* ---------- SoundCloud ---------- */
 const scFrame = $('scEmbed');
@@ -435,9 +495,10 @@ function loadSoundCloud(url){
     scWidget.bind(SC.Widget.Events.READY, () => { pullScSounds(0); });
     scWidget.bind(SC.Widget.Events.PLAY, () => {
       if (spCtl && spPlaying) spCtl.pause();
+      if (ytReady && mode !== 'yt') yt.pauseVideo();
       scWidget.getCurrentSoundIndex((idx) => {
         const k = items.findIndex((x) => x.src === 'sc' && x.i === idx);
-        if (k >= 0 && k !== cur && performance.now() > suppressScUntil){ cur = k; showNow(); loadLyrics(items[k]); }
+        if (k >= 0 && k !== cur && performance.now() > suppressScUntil){ cur = k; mode = 'sc'; if (ytReady) yt.pauseVideo(); showNow(); loadLyrics(items[k]); }
       });
       scWidget.getPosition((p) => setClock(p, true));
       if (items[cur] && items[cur].src === 'sc') setPlayBtn(true);
@@ -780,8 +841,14 @@ function tick(){
 requestAnimationFrame(tick);
 
 /* ---------- start ---------- */
-fetch('spotify-tracks.json').then((r) => r.json()).then((rows) => {
-  items = rows.map(([id, title, artist, d]) => ({ key: 'sp' + id, src: 'sp', id, title, artist, dur: toSec(d) })).concat(items.filter((x) => x.src === 'sc'));
+$('viaYt').checked = viaYt;
+$('viaYt').addEventListener('change', (e) => { viaYt = e.target.checked; store.set('viaYt', viaYt); });
+Promise.all([
+  fetch('spotify-tracks.json').then((r) => r.json()),
+  fetch('youtube-ids.json').then((r) => r.ok ? r.json() : {}).catch(() => ({})),
+]).then(([rows, ytIds]) => {
+  items = rows.map(([id, title, artist, d]) => ({ key: 'sp' + id, src: 'sp', id, title, artist, dur: toSec(d), yt: ytIds[id] || null })).concat(items.filter((x) => x.src === 'sc'));
+  const y = document.createElement('script'); y.src = 'https://www.youtube.com/iframe_api'; document.body.append(y);
   rebuildOrder(false); renderList();
   const s = document.createElement('script'); s.src = 'https://open.spotify.com/embed/iframe-api/v1'; document.body.append(s);
   loadSoundCloud(scUrl);
