@@ -270,7 +270,9 @@ details form{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
       <summary>Add from your phone</summary>
       <p class="hint">Pick sounds or videos from Photos or Files: for example TikToks you saved with TikTok's own Save video button. They play here without TikTok or internet, and stay in Safari on this phone.</p>
       <div class="row"><label class="btn" for="lcPick" id="lcPickBtn" role="button" tabindex="0">Choose files</label>
-      <input type="file" id="lcPick" accept="audio/*,video/*" multiple></div>
+      <input type="file" id="lcPick" accept="audio/*,video/*" multiple>
+      <button type="button" id="lcNameAll">Name my files by what's heard</button></div>
+      <label class="hint" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="lcAutoName" checked> Name new files by the first words heard in them</label>
       <p class="hint" id="lcMsg" aria-live="polite"></p>
     </details>
     <details id="ttAdd">
@@ -313,6 +315,7 @@ function nowMs(){ return clock.pos + (clock.playing ? performance.now() - clock.
 
 /* ---------- your own names for songs ---------- */
 let renames = store.get('renames', {});
+$('lcAutoName') && ($('lcAutoName').checked = store.get('lcAutoName', true));
 function named(it){ const r = renames[it.key]; if (r && it.src !== 'lc'){ if (!it.orig) it.orig = it.title; it.title = r; } return it; }
 $('npRename').addEventListener('click', () => {
   const it = items[cur]; if (!it) return;
@@ -609,7 +612,9 @@ $('lcPick').addEventListener('change', async (e) => {
     const at = order.indexOf(cur); order.splice(at < 0 ? order.length : at + 1 + added, 0, items.length - 1); added++;
   }
   renderList();
+  const newOnes = items.slice(items.length - added);
   $('lcMsg').textContent = (added ? added + (added === 1 ? ' file added' : ' files added') + '. Tap one in the list to play it.' : 'Nothing added.') + (bad ? ' ' + bad + (bad === 1 ? " file couldn't" : " files couldn't") + ' be played on this phone.' : '');
+  if (added && $('lcAutoName').checked) nameByHearing(newOnes);
 });
 $('lcPickBtn').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); $('lcPick').click(); } });
 async function playLocal(it){
@@ -649,6 +654,67 @@ lcAudio.addEventListener('timeupdate', () => { if (mode === 'lc') setClock(lcAud
 lcAudio.addEventListener('pause', () => { if (mode === 'lc'){ setClock(lcAudio.currentTime * 1000, false); setPlayBtn(false); } });
 lcAudio.addEventListener('ended', () => { if (mode === 'lc' && repeatOn){ lcAudio.currentTime = 0; lcAudio.play().catch(() => {}); return; } if (mode === 'lc'){ setClock(lcAudio.currentTime * 1000, false); setPlayBtn(false); autoNext('lc-end'); } });
 lcAudio.addEventListener('loadedmetadata', () => { const it = items[cur]; if (mode === 'lc' && it && it.src === 'lc' && isFinite(lcAudio.duration) && Math.abs(it.dur - lcAudio.duration) > 1){ it.dur = lcAudio.duration; renderList(); } });
+/* name files by the first words heard in them (speech recognition runs on this device) */
+let asrP = null;
+function getAsr(){
+  if (!asrP) asrP = import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3')
+    .then(({ pipeline }) => pipeline('automatic-speech-recognition', 'onnx-community/whisper-tiny.en'))
+    .catch((e) => { asrP = null; throw e; });
+  return asrP;
+}
+async function firstSeconds16k(blob, secs){
+  const AC = window.AudioContext || window.webkitAudioContext;
+  const ac = new AC();
+  const ab = await ac.decodeAudioData(await blob.arrayBuffer());
+  ac.close && ac.close();
+  const len = Math.min(ab.duration, secs);
+  const off = new OfflineAudioContext(1, Math.max(1, Math.ceil(len * 16000)), 16000);
+  const src = off.createBufferSource(); src.buffer = ab; src.connect(off.destination); src.start(0);
+  return (await off.startRendering()).getChannelData(0);
+}
+function titleFromWords(text){
+  let t = (text || '').replace(/\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|[♪♫]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!t || /^(music|you|thank you|thanks for watching|bye)[.!]?$/i.test(t)) return null;
+  const words = t.split(' ');
+  if (words.length < 2) return null;
+  t = words.slice(0, 7).join(' ').replace(/[,.;:!?-]+$/, '');
+  t = t.charAt(0).toUpperCase() + t.slice(1);
+  return words.length > 7 ? t + '…' : t;
+}
+let naming = false;
+async function nameByHearing(list){
+  if (naming){ $('lcMsg').textContent = 'Already naming your files: hang on.'; return; }
+  naming = true;
+  let done = 0, none = 0;
+  try {
+    $('lcMsg').textContent = 'Getting the listener ready (about 40 MB the first time, then it’s saved)…';
+    const asr = await getAsr();
+    for (const it of list){
+      const rec = await lcTx('readonly', (st) => st.get(it.id)).catch(() => null);
+      if (!rec || rec.userNamed) continue;
+      $('lcMsg').textContent = `Listening to “${it.title}” (${done + none + 1} of ${list.length})…`;
+      let title = null;
+      try { title = titleFromWords((await asr(await firstSeconds16k(rec.blob, 30))).text); } catch (e) {}
+      if (!title){ none++; continue; }
+      rec.title = title; rec.autoNamed = true;
+      await lcTx('readwrite', (st) => st.put(rec)).catch(() => {});
+      it.title = title; done++;
+      lyrCache.delete(it.key);
+      renderList();
+      if (items[cur] === it){ showNow(); $('lcName').textContent = it.title; }
+    }
+    $('lcMsg').textContent = `Named ${done} ${done === 1 ? 'file' : 'files'} by what’s heard.` + (none ? ` ${none} had no words I could make out: rename ${none === 1 ? 'it' : 'them'} with ✎.` : '');
+  } catch (e) {
+    $('lcMsg').textContent = 'Couldn’t start the listener (it needs internet the first time). Try again in a moment.';
+  } finally { naming = false; }
+}
+$('lcNameAll').addEventListener('click', () => {
+  const list = items.filter((x) => x.src === 'lc');
+  if (!list.length){ $('lcMsg').textContent = 'Add some files first.'; return; }
+  nameByHearing(list);
+});
+$('lcAutoName').addEventListener('change', (e) => store.set('lcAutoName', e.target.checked));
+
 async function removeLocal(key){
   const it = items.find((x) => x.key === key); if (!it) return;
   if (items[cur] === it){ lcAudio.pause(); lcAudio.removeAttribute('src'); mode = 'idle'; cur = -1; showNow(); }
@@ -664,7 +730,7 @@ async function renameLocal(key){
   if (name === null || !name.trim()) return;
   it.title = name.trim().slice(0, 120);
   const rec = await lcTx('readonly', (st) => st.get(it.id)).catch(() => null);
-  if (rec){ rec.title = it.title; await lcTx('readwrite', (st) => st.put(rec)).catch(() => {}); }
+  if (rec){ rec.title = it.title; rec.userNamed = true; await lcTx('readwrite', (st) => st.put(rec)).catch(() => {}); }
   lyrCache.delete(it.key);
   renderList();
   if (items[cur] === it){ showNow(); $('lcName').textContent = it.title; loadLyrics(it); }
@@ -841,7 +907,7 @@ function clean(t){
     .replace(/\b(real tik\s?tok|tik\s?tok|slowed|reverb|reverbed|sped up|sped|speed up|nightcore|tiktok|version|remix|lyrics?|edit|radio edit|muffled|chopped|lofi|mashup|official|audio|video|mp3|acoustic|feat\.?|ft\.?)\b.*$/i, ' ')
     .replace(/\s+[-–—]\s*$/, '').replace(/\s+/g, ' ').trim();
 }
-window.skygateDebug = { items: () => items, findLyrics: (it) => findLyrics(it) };
+window.skygateDebug = { items: () => items, findLyrics: (it) => findLyrics(it), hear: async (blob) => titleFromWords((await (await getAsr())(await firstSeconds16k(blob, 30))).text) };
 function isVariant(t){ return /sped|speed up|slowed|nightcore|chopped/i.test(t); }
 function isMashup(t){ return /\s(x|X)\s/.test(t.normalize('NFKC').replace(/(slowed|sped up|sped)\s*x\s*(reverb|slowed)/ig, '')); }
 function parseLrc(s){
