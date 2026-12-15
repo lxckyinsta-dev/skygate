@@ -48,6 +48,14 @@ li .rm{background:none;border:0;color:var(--dim);min-height:32px;min-width:32px;
 #lcBox{display:none;padding:18px 16px;background:linear-gradient(135deg,#1c1240,#0e1022)}
 #lcBox .lcName{font-weight:700;margin-bottom:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #lcAudio{width:100%}
+li.lc{grid-template-columns:44px minmax(0,1fr) auto auto auto auto;gap:8px}
+li.tt{grid-template-columns:10px minmax(0,1fr) auto auto}
+.cov{width:44px;height:44px;border-radius:9px;object-fit:cover;display:grid;place-items:center;background:linear-gradient(135deg,#7c5cff,#25f4ee);color:#fff;font:700 17px Outfit,sans-serif}
+li .covb{background:none;border:0;min-height:32px;min-width:32px;padding:0;font-size:15px}
+#npCover{width:56px;height:56px;border-radius:12px;object-fit:cover;flex:none}
+#npCover[hidden],#lcCover[hidden]{display:none}
+#lcCover{display:block;width:min(100%,320px);aspect-ratio:1;object-fit:cover;border-radius:16px;margin:0 auto 12px}
+#coverPick{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
 #lcVideo{display:block;width:100%;max-height:min(56vh,480px);background:#000;border-radius:14px;margin-bottom:10px;object-fit:contain}
 #lcVideo[hidden]{display:none}
 #lcBox .row{margin-top:8px;display:flex;gap:8px}
@@ -202,13 +210,14 @@ details form{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 
   <section id="player" class="card" aria-label="Now playing">
     <div class="meta">
+      <img id="npCover" alt="" hidden>
       <span class="badge none" id="npSrc">Ready</span>
       <div style="flex:1;min-width:0"><div class="nprow"><div id="npTitle">Pick a song, or press play</div><button type="button" id="npRename" hidden aria-label="Rename this song" title="Rename">✎</button></div><div id="npArtist">Spotify and SoundCloud in one queue</div></div>
     </div>
     <div class="frames idle" id="frames">
       <div id="spBox"><div id="spEmbed"></div></div>
       <div id="ytBox"><div id="ytEmbed"></div></div>
-      <div id="lcBox"><div class="lcName" id="lcName"></div><video id="lcVideo" muted playsinline preload="auto" hidden></video><audio id="lcAudio" controls playsinline preload="auto"></audio><div class="row"><button type="button" id="lcLoop" aria-pressed="false">Repeat</button></div></div>
+      <div id="lcBox"><img id="lcCover" alt="" hidden><div class="lcName" id="lcName"></div><video id="lcVideo" muted playsinline preload="auto" hidden></video><audio id="lcAudio" controls playsinline preload="auto"></audio><div class="row"><button type="button" id="lcLoop" aria-pressed="false">Repeat</button></div></div>
       <div id="ttBox"><iframe id="ttEmbed" allow="autoplay; fullscreen; encrypted-media; picture-in-picture" title="TikTok player"></iframe></div>
       <div id="scBox"><iframe id="scEmbed" allow="autoplay; encrypted-media" title="SoundCloud player"></iframe></div>
     </div>
@@ -271,6 +280,7 @@ details form{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
       <p class="hint">Pick sounds or videos from Photos or Files: for example TikToks you saved with TikTok's own Save video button. They play here without TikTok or internet, and stay in Safari on this phone.</p>
       <div class="row"><label class="btn" for="lcPick" id="lcPickBtn" role="button" tabindex="0">Choose files</label>
       <input type="file" id="lcPick" accept="audio/*,video/*" multiple>
+      <input type="file" id="coverPick" accept="image/*" aria-label="Pick a cover picture">
       <button type="button" id="lcNameAll">Name my files by what's heard</button></div>
       <label class="hint" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="lcAutoName" checked> Name new files by the first words heard in them</label>
       <p class="hint" id="lcMsg" aria-live="polite"></p>
@@ -355,7 +365,12 @@ function renderList(){
     const li = document.createElement('li');
     li.className = it.src + (i === cur ? ' on' : '');
     li.dataset.i = i;
-    const dot = document.createElement('i');
+    let dot;
+    if (it.src === 'lc'){
+      if (it.cover){ dot = document.createElement('img'); dot.src = it.cover; dot.alt = ''; }
+      else { dot = document.createElement('div'); dot.textContent = (it.title.match(/[a-z0-9]/i) || ['♪'])[0].toUpperCase(); }
+      dot.className = 'cov';
+    } else dot = document.createElement('i');
     const mid = document.createElement('div');
     const b = document.createElement('b'); b.textContent = it.title;
     const sm = document.createElement('small'); sm.textContent = it.artist;
@@ -363,6 +378,8 @@ function renderList(){
     const d = document.createElement('span'); d.textContent = fmt(it.dur);
     li.append(dot, mid, d);
     if (it.src === 'lc'){
+      const cb = document.createElement('button'); cb.className = 'covb'; cb.type = 'button'; cb.textContent = '🖼';
+      cb.setAttribute('aria-label', 'Choose a cover for ' + it.title); cb.dataset.cov = it.key; li.append(cb);
       const ren = document.createElement('button'); ren.className = 'ren'; ren.type = 'button'; ren.textContent = '✎';
       ren.setAttribute('aria-label', 'Rename ' + it.title); ren.dataset.ren = it.key; li.append(ren);
     }
@@ -378,6 +395,7 @@ function renderList(){
 $('list').addEventListener('click', (e) => {
   const rm = e.target.closest('.rm'); if (rm){ rm.dataset.rm.startsWith('lc') ? removeLocal(rm.dataset.rm) : removeTikTok(rm.dataset.rm); return; }
   const ren = e.target.closest('.ren'); if (ren){ renameLocal(ren.dataset.ren); return; }
+  const cb = e.target.closest('.covb'); if (cb){ coverFor = cb.dataset.cov; $('coverPick').click(); return; }
   const li = e.target.closest('li'); if (li) playItem(+li.dataset.i);
 });
 function step(dir){
@@ -392,6 +410,7 @@ function showNow(){
   const it = items[cur];
   const src = $('npSrc');
   $('npRename').hidden = !it;
+  const nc = $('npCover'); nc.hidden = !(it && it.cover); if (it && it.cover) nc.src = it.cover;
   if (!it){ src.className = 'badge none'; src.textContent = 'Ready'; return; }
   src.className = 'badge ' + mode;
   src.textContent = { yt: 'via YouTube', sp: 'Spotify', sc: 'SoundCloud', tt: 'TikTok', lc: 'My file' }[mode] || 'Ready';
@@ -592,7 +611,7 @@ const lcDb = new Promise((res, rej) => {
   r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
 });
 function lcTx(modeRw, fn){ return lcDb.then((db) => new Promise((res, rej) => { const t = db.transaction('files', modeRw); const out = fn(t.objectStore('files')); t.oncomplete = () => res(out && out.result); t.onerror = () => rej(t.error); })); }
-function lcItem(x){ return { key: 'lc' + x.id, src: 'lc', id: x.id, title: x.title, artist: x.artist || 'On this phone', dur: x.dur || 0 }; }
+function lcItem(x){ return { key: 'lc' + x.id, src: 'lc', id: x.id, title: x.title, artist: x.artist || 'On this phone', dur: x.dur || 0, cover: coverUrlFor(x) }; }
 function fileDuration(blob){
   return new Promise((res) => { const a = new Audio(); const u = URL.createObjectURL(blob); const done = (d) => { URL.revokeObjectURL(u); res(d); };
     a.preload = 'metadata'; a.onloadedmetadata = () => done(isFinite(a.duration) ? a.duration : 0); a.onerror = () => done(-1); setTimeout(() => done(0), 8000); a.src = u; });
@@ -616,6 +635,7 @@ $('lcPick').addEventListener('change', async (e) => {
   renderList();
   const newOnes = items.slice(items.length - added);
   $('lcMsg').textContent = (added ? added + (added === 1 ? ' file added' : ' files added') + '. Tap one in the list to play it.' : 'Nothing added.') + (bad ? ' ' + bad + (bad === 1 ? " file couldn't" : " files couldn't") + ' be played on this phone.' : '');
+  if (added) makeMissingCovers();
   if (added && $('lcAutoName').checked) nameByHearing(newOnes);
 });
 $('lcPickBtn').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); $('lcPick').click(); } });
@@ -630,6 +650,7 @@ async function playLocal(it){
   const isVideo = /^video\//.test(rec.type || rec.blob.type || '');
   lcVideo.hidden = true;
   if (isVideo) lcVideo.src = lcUrl; else lcVideo.removeAttribute('src');
+  $('lcCover').hidden = isVideo || !it.cover; if (it.cover) $('lcCover').src = it.cover;
   lcAudio.play().catch(() => { $('tapNext').hidden = false; });
 }
 const lcVideo = $('lcVideo');
@@ -699,8 +720,10 @@ async function nameByHearing(list){
       let title = null;
       try { title = titleFromWords((await asr(await firstSeconds16k(rec.blob, 30))).text); } catch (e) {}
       if (!title){ none++; continue; }
-      rec.title = title; rec.autoNamed = true;
-      await lcTx('readwrite', (st) => st.put(rec)).catch(() => {});
+      const fresh = await lcTx('readonly', (st) => st.get(it.id)).catch(() => null);
+      if (!fresh || fresh.userNamed) continue;
+      fresh.title = title; fresh.autoNamed = true;
+      await lcTx('readwrite', (st) => st.put(fresh)).catch(() => {});
       it.title = title; done++;
       lyrCache.delete(it.key);
       renderList();
@@ -723,6 +746,7 @@ async function removeLocal(key){
   if (items[cur] === it){ lcAudio.pause(); lcAudio.removeAttribute('src'); mode = 'idle'; cur = -1; showNow(); }
   const curKey = items[cur] && items[cur].key;
   await lcTx('readwrite', (st) => st.delete(it.id)).catch(() => {});
+  dropCoverUrl(it.id);
   items = items.filter((x) => x.key !== key);
   cur = items.findIndex((x) => x.key === curKey);
   rebuildOrder(true); renderList();
@@ -738,9 +762,75 @@ async function renameLocal(key){
   renderList();
   if (items[cur] === it){ showNow(); $('lcName').textContent = it.title; loadLyrics(it); }
 }
+/* covers: a frame from the video, or a picture you choose */
+const coverUrls = new Map();
+let coverFor = null;
+function coverUrlFor(x){
+  if (!x.cover) return null;
+  let u = coverUrls.get(x.id);
+  if (!u){ u = URL.createObjectURL(x.cover); coverUrls.set(x.id, u); }
+  return u;
+}
+function dropCoverUrl(id){ const u = coverUrls.get(id); if (u) URL.revokeObjectURL(u); coverUrls.delete(id); }
+function squareJpeg(src, w, h){
+  if (!w || !h) return Promise.resolve(null);
+  const c = document.createElement('canvas'); c.width = c.height = 300;
+  const side = Math.min(w, h);
+  c.getContext('2d').drawImage(src, (w - side) / 2, (h - side) / 2, side, side, 0, 0, 300, 300);
+  return new Promise((r) => c.toBlob(r, 'image/jpeg', 0.82));
+}
+function frameCover(blob){
+  return new Promise((res) => {
+    const v = document.createElement('video'); const u = URL.createObjectURL(blob);
+    let done = false;
+    const fin = (b) => { if (done) return; done = true; URL.revokeObjectURL(u); v.removeAttribute('src'); res(b); };
+    v.muted = true; v.playsInline = true; v.preload = 'auto';
+    v.onloadeddata = () => { try { v.currentTime = Math.min(1.5, (isFinite(v.duration) ? v.duration : 3) / 3); } catch (e) { fin(null); } };
+    v.onseeked = () => squareJpeg(v, v.videoWidth, v.videoHeight).then(fin, () => fin(null));
+    v.onerror = () => fin(null);
+    setTimeout(() => fin(null), 10000);
+    v.src = u;
+  });
+}
+async function imageCover(file){
+  const u = URL.createObjectURL(file);
+  try { const img = new Image(); img.src = u; await img.decode(); return await squareJpeg(img, img.naturalWidth, img.naturalHeight); }
+  catch (e) { return null; } finally { URL.revokeObjectURL(u); }
+}
+async function saveCover(id, blob, byYou){
+  const rec = await lcTx('readonly', (st) => st.get(id)).catch(() => null);
+  if (!rec) return;
+  if (blob){ rec.cover = blob; if (byYou) rec.userCover = true; } else rec.noCover = true;
+  await lcTx('readwrite', (st) => st.put(rec)).catch(() => {});
+  const it = items.find((y) => y.key === 'lc' + id);
+  if (it && blob){ dropCoverUrl(id); it.cover = coverUrlFor(rec); renderList(); if (items[cur] === it){ showNow(); updateMediaSession(); } }
+}
+let coverRunning = false;
+async function makeMissingCovers(){
+  if (coverRunning) return;
+  coverRunning = true;
+  try {
+    const rows = await lcTx('readonly', (st) => st.getAll());
+    for (const x of rows || []){
+      if (x.cover || x.noCover || !x.blob || !/^video\//.test(x.type || x.blob.type || '')) continue;
+      await saveCover(x.id, await frameCover(x.blob), false);
+    }
+  } catch (e) {} finally { coverRunning = false; }
+}
+$('coverPick').addEventListener('change', async (e) => {
+  const f = e.target.files[0]; e.target.value = '';
+  const key = coverFor; coverFor = null;
+  if (!f || !key) return;
+  const b = await imageCover(f);
+  if (!b){ $('lcMsg').textContent = "That picture couldn't be used as a cover."; return; }
+  await saveCover(key.slice(2), b, true);
+  $('lcMsg').textContent = 'Cover saved.';
+});
+
 function loadLocalFiles(){
   return lcTx('readonly', (st) => st.getAll()).then((rows) => {
     (rows || []).forEach((x) => { if (!items.some((y) => y.key === 'lc' + x.id)) items.push(lcItem(x)); });
+    setTimeout(makeMissingCovers, 1500);
   }).catch(() => {});
 }
 
@@ -748,7 +838,7 @@ function loadLocalFiles(){
 function updateMediaSession(){
   if (!('mediaSession' in navigator)) return;
   const it = items[cur]; if (!it) return;
-  try { navigator.mediaSession.metadata = new MediaMetadata({ title: it.title, artist: it.artist, album: 'Skygate' }); } catch (e) {}
+  try { navigator.mediaSession.metadata = new MediaMetadata({ title: it.title, artist: it.artist, album: 'Skygate', artwork: it.cover ? [{ src: it.cover, sizes: '300x300', type: 'image/jpeg' }] : [] }); } catch (e) {}
 }
 if ('mediaSession' in navigator){
   const ms = navigator.mediaSession;
