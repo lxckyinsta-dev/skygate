@@ -355,7 +355,8 @@ function showNow(){
 function setPlayBtn(playing){ $('play').textContent = playing ? '❚❚' : '▶'; if (playing) $('tapNext').hidden = true; }
 // move on once per song, whichever signal notices the end first
 let endedKey = null;
-function autoNext(why){ const it = items[cur]; if (!it || endedKey === it.key) return; endedKey = it.key; step(1); }
+let startedAt = 0;
+function autoNext(why){ const it = items[cur]; if (!it || endedKey === it.key) return; if (performance.now() - startedAt < 5000) return; endedKey = it.key; step(1); }
 // backup in case a player never says the song finished
 setInterval(() => {
   const it = items[cur]; if (!it || !it.dur) return;
@@ -371,7 +372,7 @@ setInterval(() => {
       else setClock(p, !paused);
     }));
   } else if (mode === 'tt'){
-    if (ttState === 0) autoNext('watch-tt-end');
+    if (ttState === 0 && ttPlayedMs > 3000) autoNext('watch-tt-end');
   } else if (mode === 'yt' && ytReady){
     if (yt.getPlayerState() === 0) autoNext('watch-yt-end');
   } else if (mode === 'sp' && spLast.dur && spLast.pos >= spLast.dur - 2000){
@@ -383,7 +384,7 @@ $('tapNext').addEventListener('click', () => { $('tapNext').hidden = true; playI
 function playItem(i){
   const it = items[i];
   if (!it) return;
-  cur = i; endedKey = null; $('tapNext').hidden = true;
+  cur = i; endedKey = null; startedAt = performance.now(); $('tapNext').hidden = true;
   // phones sometimes block starting the next song by itself; offer a button if it hasn't started
   setTimeout(() => { if (items[cur] === it && !clock.playing && nowMs() < 1000) $('tapNext').hidden = false; }, 6000);
   if (mode === 'tt' && it.src !== 'tt') stopTikTok();
@@ -526,8 +527,9 @@ function ttSend(type, value){
   const msg = { type, 'x-tiktok-player': true }; if (value !== undefined) msg.value = value;
   ttFrame.contentWindow.postMessage(msg, '*');
 }
+let ttPlayedMs = 0;
 function playTikTok(it){
-  ttState = -1; ttPlaying = false;
+  ttState = -1; ttPlaying = false; ttPlayedMs = 0;
   ttFrame.src = 'https://www.tiktok.com/player/v1/' + it.id + '?autoplay=1&music_info=1&description=1&rel=0&loop=0&controls=1&progress_bar=1&play_button=1&volume_control=1';
 }
 function stopTikTok(){ ttSend('pause'); ttFrame.src = 'about:blank'; ttPlaying = false; ttState = -1; }
@@ -539,6 +541,7 @@ window.addEventListener('message', (e) => {
   if (d.type === 'onPlayerReady') ttSend('play');
   else if (d.type === 'onCurrentTime' && d.value){
     if (d.value.duration && !it.dur){ it.dur = d.value.duration; renderList(); }
+    ttPlayedMs = Math.max(ttPlayedMs, (d.value.currentTime || 0) * 1000);
     setClock((d.value.currentTime || 0) * 1000, ttPlaying);
   } else if (d.type === 'onStateChange'){
     ttState = d.value; ttPlaying = d.value === 1;
@@ -548,8 +551,10 @@ window.addEventListener('message', (e) => {
       if (spCtl && spPlaying) spCtl.pause();
       if (ytReady) yt.pauseVideo();
     }
-    if (d.value === 0) autoNext('tt-end');
-  } else if (d.type === 'onError'){ autoNext('tt-error'); }
+    if (d.value === 0 && ttPlayedMs > 3000) autoNext('tt-end');
+  } else if (d.type === 'onError'){
+    lyrMsg("TikTok wouldn't start this clip by itself. Tap ▶ in the TikTok player, or ⏭ to skip it.");
+  }
 });
 
 // links pasted by you: full video links work directly; short vm./vt. links are looked up with TikTok's oEmbed
@@ -577,7 +582,8 @@ $('ttGo').addEventListener('click', async () => {
     const x = await resolveTikTok(link);
     if (!x){ failed++; continue; }
     if (ttSaved.some((s) => s.id === x.id)) continue;
-    ttSaved.push(x); items.push(ttItem(x)); order.push(items.length - 1); added++;
+    ttSaved.push(x); items.push(ttItem(x));
+    const at = order.indexOf(cur); order.splice(at < 0 ? order.length : at + 1 + added, 0, items.length - 1); added++;
   }
   store.set('ttItems', ttSaved); renderList();
   $('ttLinks').value = '';
