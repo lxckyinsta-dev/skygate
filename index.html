@@ -705,18 +705,20 @@ function titleFromWords(text){
   t = t.charAt(0).toUpperCase() + t.slice(1);
   return words.length > 7 ? t + '…' : t;
 }
-let naming = false;
-async function nameByHearing(list){
-  if (naming){ $('lcMsg').textContent = 'Already naming your files: hang on.'; return; }
+let naming = false, nameQueue = [];
+async function nameByHearing(more){
+  more.forEach((it) => { if (!nameQueue.includes(it)) nameQueue.push(it); });
+  if (naming) return;            // the run in progress picks these up too
   naming = true;
   let done = 0, none = 0;
   try {
     $('lcMsg').textContent = 'Getting the listener ready (about 40 MB the first time, then it’s saved)…';
     const asr = await getAsr();
-    for (const it of list){
+    while (nameQueue.length){
+      const it = nameQueue.shift();
       const rec = await lcTx('readonly', (st) => st.get(it.id)).catch(() => null);
-      if (!rec || rec.userNamed) continue;
-      $('lcMsg').textContent = `Listening to “${it.title}” (${done + none + 1} of ${list.length})…`;
+      if (!rec || rec.userNamed || rec.autoNamed) continue;
+      $('lcMsg').textContent = `Listening to “${it.title}” (${nameQueue.length} more after this)…`;
       let title = null;
       try { title = titleFromWords((await asr(await firstSeconds16k(rec.blob, 30))).text); } catch (e) {}
       if (!title){ none++; continue; }
@@ -731,6 +733,7 @@ async function nameByHearing(list){
     }
     $('lcMsg').textContent = `Named ${done} ${done === 1 ? 'file' : 'files'} by what’s heard.` + (none ? ` ${none} had no words I could make out: rename ${none === 1 ? 'it' : 'them'} with ✎.` : '');
   } catch (e) {
+    nameQueue = [];
     $('lcMsg').textContent = 'Couldn’t start the listener (it needs internet the first time). Try again in a moment.';
   } finally { naming = false; }
 }
